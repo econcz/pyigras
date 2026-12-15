@@ -60,8 +60,12 @@ jobs:
       # IMPORTANT: this permission is mandatory for trusted publishing
       id-token: write
 
+    # PyPI accepts the upload only from a trusted publisher registered for
+    # project pyigras: owner econcz, repository pyigras, workflow pypi.yml,
+    # environment pypi.
     environment:
       name: pypi
+      url: https://pypi.org/p/pyigras
 
     steps:
       - name: Retrieve release distributions

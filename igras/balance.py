@@ -1,4 +1,9 @@
-"""Signed row/column scaling (Temurshoev, Miller & Bouwmeester, 2013)."""
+"""Generalized RAS: signed row and column scaling of a complete table.
+
+The method is that of Temurshoev, Miller and Bouwmeester (2013): positive
+cells are multiplied and negative cells divided by one factor per row and
+one per column until every row and column meets its target.
+"""
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import chain
@@ -10,12 +15,37 @@ import numpy as np
 
 
 class IGRASInputError(ValueError):
-    """Invalid controls, incompatible support or violated restrictions."""
+    """Invalid input, incompatible support or a violated restriction.
+
+    Raised for malformed tables, targets, bounds or controls, for
+    inconsistent grand totals, for rows or columns whose signs cannot
+    reach their targets, and for a balanced table outside its bounds.
+    """
 
 
 @dataclass(frozen=True)
 class GRASResult:
-    """Balanced table, completed sweeps, scaled errors and absolute gaps."""
+    """Result of one GRAS balancing.
+
+    Attributes
+    ----------
+    x : np.ndarray
+        Balanced table, same shape as the seed.
+    converged : bool
+        True for every returned result (failures raise an error).
+    iterations : int
+        Completed row-and-column sweeps; 0 if the seed already met the
+        stopping test.
+    seed_error : float
+        Largest scaled gap of the supplied seed, before fixed values are
+        installed.
+    error : float
+        Largest scaled gap of ``x``: absolute gap divided by the scale of
+        its row or column.
+    row_error, col_error : float
+        Largest absolute row and column gaps of ``x``, in the units of the
+        data.
+    """
     x: np.ndarray
     converged: bool
     iterations: int
@@ -35,7 +65,8 @@ def _real_array(x, *, open_ends=False):
         for value in a.flat:
             if open_ends and value is None:
                 continue
-            if not isinstance(value, (Real, np.bool_)) or isinstance(value, np.timedelta64):
+            if (not isinstance(value, (Real, np.bool_))
+                    or isinstance(value, np.timedelta64)):
                 raise ValueError
     return np.asarray(a, dtype=float)
 
@@ -87,7 +118,8 @@ def _targets(b_row, b_col, tolerance, iterations):
             or not 0 < float(tolerance) < 1):
         raise IGRASInputError("tolerance must be in (0, 1)")
     if (isinstance(iterations, bool) or not isinstance(iterations, Real)
-            or not 1 <= iterations <= 2147483647 or int(iterations) != iterations):
+            or not 1 <= iterations <= 2147483647
+            or int(iterations) != iterations):
         raise IGRASInputError("iterations must be a positive integer")
     r, c = _array(b_row, "b_row"), _array(b_col, "b_col")
     if any(v.ndim > 2 or (v.ndim == 2 and min(v.shape) > 1) for v in (r, c)):
@@ -101,23 +133,27 @@ def _targets(b_row, b_col, tolerance, iterations):
 
 def _limits(bounds, shape, zero_diagonal):
     try:
-        v = _real_array((None, None) if bounds is None else bounds, open_ends=True)
+        v = _real_array((None, None) if bounds is None else bounds,
+                        open_ends=True)
         if v.shape not in ((2,), (1, 2), (np.prod(shape), 2)):
             raise ValueError
         lo, hi = np.broadcast_to(v, (np.prod(shape), 2)).T
     except (TypeError, ValueError, OverflowError) as e:
-        raise IGRASInputError("supply one (low, high) pair or one per cell") from e
+        raise IGRASInputError(
+            "supply one (low, high) pair or one per cell") from e
     lo = np.where(np.isnan(lo), -np.inf, lo).reshape(shape)
     hi = np.where(np.isnan(hi), np.inf, hi).reshape(shape)
     if isinstance(zero_diagonal, str):
         if zero_diagonal != "exact":
-            raise IGRASInputError("use zero_diagonal='exact' for a hard diagonal")
+            raise IGRASInputError(
+                "use zero_diagonal='exact' for a hard diagonal")
         if (lo.diagonal() > 0).any() or (hi.diagonal() < 0).any():
             raise IGRASInputError("diagonal bounds must admit zero")
         np.fill_diagonal(lo, 0)
         np.fill_diagonal(hi, 0)
     elif not isinstance(zero_diagonal, (bool, np.bool_)) or zero_diagonal:
-        raise IGRASInputError("standalone zero_diagonal must be False or 'exact'")
+        raise IGRASInputError(
+            "standalone zero_diagonal must be False or 'exact'")
     if np.any((lo > hi) | (lo == np.inf) | (hi == -np.inf)):
         raise IGRASInputError("invalid lower or upper bounds")
     return lo, hi
@@ -207,13 +243,14 @@ def _project(p, n, b, active, count):
         p[idx] *= a[:, None]
         n[idx] /= a[:, None]
         idx = idx[high | low]
-        if idx.size and np.any(np.count_nonzero(p[idx] + n[idx], axis=1) != count[idx]):
+        if idx.size and np.any(
+                np.count_nonzero(p[idx] + n[idx], axis=1) != count[idx]):
             raise FloatingPointError("GRAS lost a free-cell sign")
     p[flip], n[flip] = n[flip], p[flip]
 
 
 def _forced_projection(free, fixed, r, c):
-    """Certify an exact GRAS projection by cancelling terminal multipliers."""
+    """Certify an exact GRAS projection by canceling terminal multipliers."""
     # A row or column with one remaining edge forces that edge. Its factor
     # can be recovered in reverse order without changing any cycle. Keep
     # the original seed on the remaining core; never fit a residual to it.
@@ -246,35 +283,79 @@ def _warn_missed(y, r, c):
         i = missed[0]
         name = f"row {i+1}" if i < r.size else f"column {i-r.size+1}"
         warn(f"GRAS: {name} misses its target {t[i]:g} by {gap[i]:g} "
-             f"(nonzero targets missed by at least their own size: {missed.size}); "
-             "tighten the tolerance if such totals matter", RuntimeWarning, stacklevel=3)
+             f"(nonzero targets missed by at least their own size: "
+             f"{missed.size}); tighten the tolerance if such totals matter",
+             RuntimeWarning, stacklevel=3)
 
 
 def gras(seed, b_row, b_col, tolerance=1e-10, iterations=1000, *,
          bounds=None, zero_diagonal=False):
-    """Balance a complete real matrix without fitting a model.
+    """Balance a complete real table to row and column targets (GRAS).
 
-    Supply one target per row then column. Bounds are (low, high) or
-    row-major pairs (None for open ends); equal endpoints and an 'exact'
-    diagonal are fixed.
+    Each row, then each column, is rescaled by one factor: positive cells
+    are multiplied and negative cells divided by it, so that the line
+    meets its target. Sweeps repeat until every row and column passes the
+    stopping test. Zeros stay zero, free cells keep their signs and fixed
+    cells keep their values. No model is fitted.
 
+    Parameters
+    ----------
+    seed : array_like, shape (m, n)
+        Complete, real and finite table to be balanced. Zeros are
+        structural. The input is not modified.
+    b_row : array_like, shape (m,)
+        Row targets.
+    b_col : array_like, shape (n,)
+        Column targets. Their sum must equal the sum of ``b_row`` within
+        the tolerance.
+    tolerance : float, default = 1e-10
+        Relative stopping tolerance in (0, 1); see Notes.
+    iterations : int, default = 1000
+        Largest number of row-and-column sweeps.
+    bounds : tuple or sequence of tuples, optional
+        One ``(low, high)`` pair for all cells or one pair per cell in
+        row-major order; ``None`` marks an open end. Equal finite
+        endpoints fix a cell; the balanced table must satisfy all bounds.
+    zero_diagonal : bool or str, default = False
+        ``"exact"`` fixes the diagonal of a square table at zero.
+
+    Returns
+    -------
+    GRASResult
+        Balanced table ``x`` with ``converged``, ``iterations``,
+        ``seed_error``, ``error``, ``row_error`` and ``col_error``.
+
+    Raises
+    ------
+    IGRASInputError
+        Invalid input, inconsistent grand totals, signs that cannot reach
+        a target, or a balanced table outside its bounds.
+    FloatingPointError
+        A nonfinite sum, an invalid factor or a lost free-cell sign.
+    RuntimeError
+        The stopping test was not met within ``iterations`` sweeps.
+
+    Notes
+    -----
     A row or column is accepted when its absolute gap is at most
-    tolerance times its scale: the largest of 1, abs(target) and the
-    largest absolute free cell of that row or column (fixed cells do not
-    count). A small net total of large cells can therefore be missed
-    completely or have the opposite sign, even when the seed is returned
-    unchanged. A RuntimeWarning is issued when a nonzero target is missed
-    by at least its own size. Check row_error and col_error, the largest
-    absolute gaps, against the precision needed in your units. Looser
-    values such as 1e-6 need fewer sweeps; values below about 1e-14 may be
-    unattainable in double precision. error is the maximum of the
-    individually scaled gaps, seed_error the same for the supplied seed
-    before fixed values are installed. The test uses unrounded gaps and
-    cutoffs; reported errors are rounded.
+    ``tolerance`` times its scale: the largest of 1, ``abs(target)`` and
+    the largest absolute free cell of that row or column (fixed cells do
+    not count). The test is applied at sweep zero and after every sweep,
+    on unrounded gaps and cutoffs. A small net total of large cells can
+    therefore be missed completely or have the opposite sign, even when
+    the seed is returned unchanged; a ``RuntimeWarning`` is issued when a
+    nonzero target is missed by at least its own size. Check
+    ``row_error`` and ``col_error`` against the precision needed in your
+    units. Looser values such as 1e-6 need fewer sweeps; values below
+    about 1e-14 may be unattainable in double precision.
 
-    Return GRASResult without changing seed. Invalid inputs or support
-    raise IGRASInputError, arithmetic failure raises FloatingPointError
-    and sweep exhaustion raises RuntimeError.
+    Examples
+    --------
+    >>> from igras import gras
+    >>> g = gras([[4, -1, 3], [1, -5, -2]], [13.75, -8.5],
+    ...          [8.5, -5.25, 2])
+    >>> g.x.round(4).tolist()
+    [[8.0, -0.25, 6.0], [0.5, -5.0, -4.0]]
     """
     r, c = _targets(b_row, b_col, tolerance, iterations)
     x = _array(seed, "seed")
@@ -313,8 +394,9 @@ def gras(seed, b_row, b_col, tolerance=1e-10, iterations=1000, *,
         _support(p.any(1), n.any(1), u, _within(u, fixed, r, rs, tolerance))
         _support(p.any(0), n.any(0), v, _within(v, fixed.T, c, cs, tolerance))
         leaves = np.any(nr == 1) or np.any(nc == 1)
-        tiny = leaves and any(np.any((z != 0) & (abs(z) < np.finfo(float).tiny))
-                              for z in (free, u, v))
+        tiny = leaves and any(
+            np.any((z != 0) & (abs(z) < np.finfo(float).tiny))
+            for z in (free, u, v))
         previous = None
         for sweep in range(int(iterations) + 1):
             y = p - n + fixed
@@ -330,7 +412,8 @@ def gras(seed, b_row, b_col, tolerance=1e-10, iterations=1000, *,
                 break
             # Only try the exact reduction for subnormal support or a
             # repeated, ineligible sweep. Never relax the stopping test.
-            if leaves and (tiny or (previous is not None and np.array_equal(y, previous))):
+            if leaves and (tiny or (previous is not None
+                                    and np.array_equal(y, previous))):
                 leaves = False
                 forced = _forced_projection(free, fixed, r, c)
                 if forced is not None:
@@ -341,6 +424,6 @@ def gras(seed, b_row, b_col, tolerance=1e-10, iterations=1000, *,
             _project(p, n, u, shared & ~exact, nr)
             dc = _margins((p - n + fixed).T, c)
             _project(p.T, n.T, v, dc != 0, nc)
-    raise RuntimeError(f"GRAS did not converge in {iterations} sweeps at tolerance "
-                       f"{float(tolerance):g} (error {err:g}); allow more sweeps or "
-                       "a looser tolerance")
+    raise RuntimeError(f"GRAS did not converge in {iterations} sweeps at "
+                       f"tolerance {float(tolerance):g} (error {err:g}); "
+                       "allow more sweeps or a looser tolerance")

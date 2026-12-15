@@ -1,96 +1,680 @@
-# pyigras 1.0.0 — Imputation-Initialized Generalized RAS
+# Imputation-Initialized Generalized RAS
+
+**Imputation-Initialized Generalized RAS (iGRAS)** completes and balances tables with known row and column totals, such as input–output tables, supply and use tables, social accounting matrices and transaction matrices. It works in two stages: [pytmpinvi](https://pypi.org/project/pytmpinvi/ "Interactive Tabular Matrix Problems via Pseudoinverse Estimation") first estimates the missing cells of a table (the *seed*), and the Generalized RAS method (GRAS) of Temurshoev, Miller and Bouwmeester (2013) then rescales the whole seed so that it meets the totals exactly within a tolerance, keeping its zeros and the signs of its cells.
+
+The second stage can be used on its own ("pure GRAS"): a complete table, e.g. last year's accounts, is rebalanced to new totals without the imputation (`gras()` or `igras(..., impute=False)`).
+
+GRAS is described in Temurshoev, Miller and Bouwmeester (2013) and the first-stage estimator in Bolotov (2025), see [Bibliography](#bibliography). Changes between versions are listed in [CHANGELOG.md](https://github.com/econcz/pyigras/blob/main/CHANGELOG.md).
+
+The same estimator is available in R ([rigras](https://github.com/econcz/rigras)), Julia ([ImputedGRAS.jl](https://github.com/econcz/ImputedGRAS.jl)), MATLAB and GNU Octave ([migras](https://github.com/econcz/migras)) and Stata ([`igras`](https://github.com/econcz/stata-igras)). They follow the same methodology and return the same tables up to rounding, and their READMEs and help files contain similar examples with their output.
+
+## Contents
+
+- [Installation](#installation)
+- [Quick Start](#quick-start)
+- [How iGRAS Works](#how-igras-works): [In Plain Terms](#in-plain-terms), [A Worked Example](#a-worked-example), [The Two Stages](#the-two-stages), [Formal Statement](#formal-statement), [Stopping and Precision](#stopping-and-precision), [Zeros, Signs, Fixed Cells and Bounds](#zeros-signs-fixed-cells-and-bounds), [Rounding Safeguards](#rounding-safeguards), [Pure GRAS](#pure-gras), [Fitted Table and Completed Data](#fitted-table-and-completed-data-update)
+- [Examples](#examples):
+  [1. Pure GRAS](#1-pure-gras-rebalancing-a-complete-table),
+  [2. Fixed Cells, Zero Diagonal and Bounds](#2-fixed-cells-an-exact-zero-diagonal-and-bounds),
+  [3. Precision](#3-precision-small-totals-of-large-cells),
+  [4. Convergence](#4-convergence-and-the-sweep-limit),
+  [5. `update`](#5-update-restoring-the-observed-cells),
+  [6. Hooks](#6-hooks-and-callable-bounds),
+  [7. Diagnostics](#7-reading-the-diagnostics)
+- [User Reference](#user-reference): [igras()](#igras), [gras()](#gras), [Returns](#returns)
+- [Warnings and Troubleshooting](#warnings-and-troubleshooting)
+- [Limitations](#limitations)
+- [Citing](#citing)
+- [Acknowledgments](#acknowledgments) · [Bibliography](#bibliography) · [License](#license)
+
+## Installation
 
 ```bash
 pip install pyigras
 ```
 
-The package requires Python 3.11+, NumPy 2 and
-[pytmpinvi](https://pypi.org/project/pytmpinvi/) 5.1.2 or later (imported as
-`tmpinvi`), which pip installs. From a clone of the repository use
-`python -m pip install .` and run the tests with
-`python -m unittest discover -s tests -v`. Changes between versions are
-listed in [CHANGELOG.md](https://github.com/econcz/pyigras/blob/main/CHANGELOG.md).
-The same estimator is available for R ([rigras](https://github.com/econcz/rigras)),
-Julia ([ImputedGRAS.jl](https://github.com/econcz/ImputedGRAS.jl)), MATLAB and
-GNU Octave ([migras](https://github.com/econcz/migras)) and Stata
-([igras](https://github.com/econcz/stata-igras)).
+The package requires Python ≥ 3.11 (tested on Python 3.11, 3.12 and 3.13). The module is imported as `igras`.
+
+- **Dependencies.** NumPy ≥ 2.0 and [pytmpinvi](https://pypi.org/project/pytmpinvi/) ≥ 5.1.2 (imported as `tmpinvi`), which pip installs together with pytmpinv and pyclsp. The GRAS stage (`gras()`) uses NumPy only.
+- **From a clone.** Install with `python -m pip install .` and run the tests with `python -m unittest discover -s tests -v`.
+
+## Quick Start
+
+A 2 × 3 table with two unknown cells is completed by TMPinvi and balanced by GRAS:
 
 ```python
 import numpy as np
-from igras import igras, gras
+from igras import igras
 
-v = [[2.59, -2.53, 3.59], [np.nan, -4.91, np.nan]]
-f = igras([8.9, -6.2], [5.4, -6, 3.3], v, r=1, alpha=1,
-          gras_tolerance=1e-12, update=True)
-print(f.x_seed)  # [[4, -1.21, 5], [1.1, -5, -2]]
-print(f.x)       # [[4.4, -1, 5.5], [1, -5, -2.2]]
-print(f.data, f.summary())
-g = gras([[4, -1, 3], [1, -5, -2]], [13.75, -8.5], [8.5, -5.25, 2],
-         tolerance=1e-12)
-print(g.x, g.error)
+# a 2 x 3 table: two cells unknown (NaN), the others observed
+v = [[2.59, -2.53, 3.59],
+     [np.nan, -4.91, np.nan]]
+b_row = [8.9, -6.2]      # row totals
+b_col = [5.4, -6, 3.3]   # column totals
+f = igras(b_row, b_col, v, r=1, alpha=1, gras_tolerance=1e-12)
+
+print("seed from TMPinvi (x_seed):")
+print(np.round(f.x_seed, 4))
+print("balanced table (x):")
+print(np.round(f.x, 4))
+print("row sums:   ", np.round(f.x.sum(axis=1), 4))
+print("column sums:", np.round(f.x.sum(axis=0), 4))
+print("GRAS sweeps:", f.gras.iterations, " converged:", f.gras.converged)
 ```
 
-`igras(b_row, b_col, ival=None, *, gras_tolerance=1e-10, gras_iterations=1000, ...)`
-calls ordinary `tmpinvi` once. Pass named solver arguments as usual, including
-`alpha=1` for L2, `reduced=(3, 3)` for blocks and `sweep_limit` for first-stage
-sweeps. `preestimation(v)` may edit the prior in place, `ibounds` (static or a
-function of that prior) overrides `bounds`, and `postestimation` receives the
-seed model or each final `(model, index)`. Only the whole fitted `x` is balanced.
-`fit`, `model`, `check`, `sweeps` and `converged` describe stage one; use
-`summary(i=0)` for its first reduced block. The independent GRAS result is
-`f.gras`. By default `data` copies `x`. `update=True` restores nonmissing
-observations in `data` and can break its margins. Observations are soft.
+Output:
 
-`gras(seed, b_row, b_col, tolerance=1e-10, iterations=1000, *, bounds=None,
-zero_diagonal=False)` works without a solve. Use a single `(low, high)` or
-row-major pairs (`None` for open ends). Equal finite endpoints and
-`zero_diagonal="exact"` are fixed; `True` on the estimator is a soft prior only.
-Signed free cells retain their signs and zeros. The returned `GRASResult` has
-`x`, `converged`, `iterations`, `seed_error`, `error`, `row_error`, `col_error`.
-Stopping is checked at zero and after each row/column sweep.
+```text
+seed from TMPinvi (x_seed):
+[[ 4.   -1.21  5.  ]
+ [ 1.1  -5.   -2.  ]]
+balanced table (x):
+[[ 4.4 -1.   5.5]
+ [ 1.  -5.  -2.2]]
+row sums:    [ 8.9 -6.2]
+column sums: [ 5.4 -6.   3.3]
+GRAS sweeps: 22  converged: True
+```
 
-**Pure GRAS.** To skip the imputation, pass `impute=False`:
+Look first at `x`, the balanced table, and at `gras.converged`. The seed `x_seed` is the TMPinvi estimate: it fills the two unknown cells and moves the observed ones (observations are soft in TMPinvi), but its totals are only approximately met. GRAS then rescales it until every row and column total holds.
+
+- **The totals hold within the tolerance.** The row and column sums of `x` are the targets; `gras.row_error` and `gras.col_error` give the largest absolute gaps.
+- **The structure of the seed is kept.** Zeros stay zero, positive cells stay positive and negative cells negative.
+- **Failure is explicit.** A table that cannot be balanced raises an error; it is never returned silently.
+
+## How iGRAS Works
+
+### In Plain Terms
+
+- You have a table whose row and column totals are known, but some cells are missing or out of date.
+- **Stage 1 (imputation)** guesses the missing cells from the totals and the cells you know: TMPinvi finds the table that comes closest to the totals and to your known cells at the same time. The result, the *seed*, is a complete table, but its totals are usually not exactly right.
+- **Stage 2 (GRAS)** makes the totals exact. It goes through the rows one by one and stretches or shrinks each row so that it adds up to its total: the positive cells are multiplied by one factor and the negative cells are divided by the same factor. Then it does the same for the columns. Fixing the columns spoils the rows a little, so it repeats rows and columns (one round is a *sweep*) until every row and column is within the tolerance.
+
+Three properties matter most in practice:
+
+- **The pattern of the seed is preserved.** GRAS only rescales cells: an empty cell stays empty, and no cell changes its sign. Large cells absorb larger changes than small ones.
+- **Every cell moves in proportion.** The balanced table can be written as a row factor times a column factor times the seed cell (divided by them for negative cells), so the relative structure within each row and column is kept as far as the totals allow.
+- **The totals are met, the seed is not reproduced.** If the seed and the totals disagree a lot, the balanced cells may be far from the seed; GRAS does not say which of them is right.
+
+### A Worked Example
+
+Take the complete seed and new totals of [Example 1](#1-pure-gras-rebalancing-a-complete-table):
+
+| | col 1 | col 2 | col 3 | row sum | target |
+|---|---:|---:|---:|---:|---:|
+| row 1 | 4 | −1 | 3 | 6 | 13.75 |
+| row 2 | 1 | −5 | −2 | −6 | −8.5 |
+| column sum | 5 | −6 | 1 | | |
+| target | 8.5 | −5.25 | 2 | | |
+
+1. **Row pass.** Row 1 has positive mass *p* = 4 + 3 = 7 and negative mass *n* = 1. GRAS looks for a factor *z* with *p*·*z* − *n*/*z* = 13.75, i.e. *z* = 2.0345: the positive cells are multiplied by 2.0345 and the negative cell is divided by it, giving 8.138, −0.4915 and 6.1035, which add up to 13.75. Row 2 (*p* = 1, *n* = 7, target −8.5) gives *z* = 0.7562 and the cells 0.7562, −6.6116 and −2.6446.
+2. **Column pass.** The columns now add up to 8.8943, −7.1031 and 3.4589. The same rule gives the column factors 0.9557, 1.353 and 0.8422, and the table becomes
+
+   ```text
+   [[ 7.7773 -0.3633  5.1402]
+    [ 0.7227 -4.8867 -3.1402]]
+   ```
+
+   whose columns are right, but whose rows add up to 12.5542 and −7.3042.
+3. **Repeat.** Each further sweep reduces the gaps. After 28 sweeps all gaps are below the default tolerance and the result is
+
+   ```text
+   [[ 8.   -0.25  6.  ]
+    [ 0.5  -5.   -4.  ]]
+   ```
+
+   It equals the seed with the row factors *r* = (4, 1) and the column factors *s* = (0.5, 1, 0.5) applied: positive cells are *r*ᵢ·*s*ⱼ·*a*ᵢⱼ (4·0.5·4 = 8, 4·0.5·3 = 6, 1·0.5·1 = 0.5) and negative cells *a*ᵢⱼ/(*r*ᵢ·*s*ⱼ) (−1/4 = −0.25, −5/1 = −5, −2/0.5 = −4).
+
+With imputation, the same balancing is applied to the seed estimated by TMPinvi (the [Quick Start](#quick-start)).
+
+### The Two Stages
+
+1. **Imputation.** `igras()` calls `tmpinvi()` of pytmpinvi exactly once, with the totals, the prior `ival` (*np.nan* for missing cells) and all solver options passed through unchanged (`alpha`, `r`, `reduced`, bounds, hooks, …). Its fitted table becomes the seed `x_seed`; its diagnostics are kept in `fit`, `model`, `check`, `sweeps` and `converged`.
+2. **Balancing.** The whole fitted table, observed and imputed cells alike, is balanced by `gras()` to the same totals. The result is `x`, and the balancing diagnostics are in `gras`.
+
+The first stage requires ungrouped equality totals: grouped totals (`i`, `j` > 1), `Z` and `symmetric` are rejected, and a fit with replaced cells (cells that TMPinvi set to `replace_value`) cannot be balanced.
+
+### Formal Statement
+
+**Notation.** Let **A** = (*a*ᵢⱼ) ∈ ℝᵐˣⁿ be the seed, **u** ∈ ℝᵐ the row totals and **v** ∈ ℝⁿ the column totals, with Σᵢ *u*ᵢ = Σⱼ *v*ⱼ. A cell is *fixed* if its lower and upper bounds coincide, *l*ᵢⱼ = *h*ᵢⱼ = *c*ᵢⱼ (an exact zero diagonal sets *c*ᵢᵢ = 0); the remaining cells form the free set 𝓕. Split the free cells into their positive and negative parts, *p*ᵢⱼ = max(*a*ᵢⱼ, 0) and *n*ᵢⱼ = max(−*a*ᵢⱼ, 0), and write the residual targets as *ũ*ᵢ = *u*ᵢ − Σⱼ∉𝓕 *c*ᵢⱼ and *ṽ*ⱼ = *v*ⱼ − Σᵢ∉𝓕 *c*ᵢⱼ.
+
+**Problem.** GRAS (Temurshoev, Miller and Bouwmeester, 2013) seeks row multipliers **r** > 0 and column multipliers **s** > 0 such that the table
+
+*x*ᵢⱼ = *r*ᵢ *s*ⱼ *p*ᵢⱼ − *n*ᵢⱼ / (*r*ᵢ *s*ⱼ) for (*i*, *j*) ∈ 𝓕, *x*ᵢⱼ = *c*ᵢⱼ otherwise,
+
+satisfies Σⱼ *x*ᵢⱼ = *u*ᵢ for every row and Σᵢ *x*ᵢⱼ = *v*ⱼ for every column. Its solution minimizes the information loss Σ |*a*ᵢⱼ| *z*ᵢⱼ ln(*z*ᵢⱼ / e) over the ratios *z*ᵢⱼ = *x*ᵢⱼ / *a*ᵢⱼ subject to the totals; consequently *x*ᵢⱼ = 0 whenever *a*ᵢⱼ = 0 and sign(*x*ᵢⱼ) = sign(*a*ᵢⱼ) for every free cell.
+
+**Algorithm.** Starting from *P*⁽⁰⁾ = (*p*ᵢⱼ) and *N*⁽⁰⁾ = (*n*ᵢⱼ), sweep *k* = 1, 2, … consists of
+
+1. a **row step**: for each row *i*, with *P*ᵢ = Σⱼ *p*ᵢⱼ and *N*ᵢ = Σⱼ *n*ᵢⱼ, the factor ρᵢ > 0 is the positive root of *P*ᵢ ρ − *N*ᵢ / ρ = *ũ*ᵢ,
+
+   ρᵢ = (*ũ*ᵢ + √(*ũ*ᵢ² + 4 *P*ᵢ *N*ᵢ)) / (2 *P*ᵢ) if *P*ᵢ > 0, and ρᵢ = −*N*ᵢ / *ũ*ᵢ if *P*ᵢ = 0,
+
+   and the cells are updated as *p*ᵢⱼ ← ρᵢ *p*ᵢⱼ and *n*ᵢⱼ ← *n*ᵢⱼ / ρᵢ;
+2. a **column step**: the same with the column sums of the updated cells, the targets *ṽ*ⱼ and the factors σⱼ.
+
+A row (column) is feasible only if its free cells can reach the residual target with their signs: *ũ*ᵢ > 0 requires *P*ᵢ > 0, *ũ*ᵢ < 0 requires *N*ᵢ > 0, and a line without free nonzero cells requires a zero residual target. Otherwise the problem is rejected before the first sweep.
+
+**Stopping rule.** For each row define the gap *e*ᵢ = |Σⱼ *x*ᵢⱼ − *u*ᵢ| and the scale ωᵢ = max(1, |*u*ᵢ|, maxⱼ∈𝓕 |*x*ᵢⱼ|), and likewise for each column. The iterate is accepted when *e* ≤ τ ω holds for every row and every column, where τ is the tolerance. The test is made on the seed (sweep 0) and after every completed sweep, in unrounded double precision; the reported error is maxᵢ,ⱼ *e*/ω, and a run that has not met the test after the sweep limit *K* is an error. The returned table therefore satisfies |Σⱼ *x*ᵢⱼ − *u*ᵢ| ≤ τ ωᵢ and |Σᵢ *x*ᵢⱼ − *v*ⱼ| ≤ τ ωⱼ, not exact equality.
+
+**Imputation.** With imputation, **A** is the fitted table **X̂** of one TMPinvi estimation: the allocation problem with the row and column totals as constraint rows and the observed cells of the prior as model rows, solved by the two-step CLSP estimator of Bolotov (2025). GRAS is then applied to the whole of **X̂**, observed and imputed cells alike.
+
+### Stopping and Precision
+
+The test is made at the start (sweep 0) and after every completed sweep, on unrounded values. A row or column is accepted when its absolute gap is at most `tolerance` times its *scale*: the largest of 1, the absolute target and the largest absolute free cell of that row or column (fixed cells do not count). The tolerance is therefore relative to the size of the data, whatever their units.
+
+**A small net total of large cells can be missed completely or have the opposite sign, even when the supplied table is returned unchanged.** With cells near 1e6 and a target near 0, the gap can reach about 1e-4 at the default `1e-10` and about 1 at `1e-6` ([Example 3](#3-precision-small-totals-of-large-cells)). A *RuntimeWarning* is issued when a nonzero target is missed by at least its own size. Check `row_error` and `col_error`, the largest absolute gaps, against the precision you need in your units, and tighten the tolerance if necessary.
+
+- **Looser tolerances.** A tolerance such as `1e-6` needs fewer sweeps and suits tables in which such gaps are immaterial.
+- **Tighter tolerances.** Double precision holds 15–16 significant digits, so tolerances below about `1e-14` may be unattainable and end in a convergence error.
+- **Slow tables.** Nearly decomposable tables (blocks joined by a few small cells) converge slowly and may need a looser tolerance or a higher sweep limit ([Example 4](#4-convergence-and-the-sweep-limit)).
+- **Reported errors.** `error` is the maximum of the individually scaled gaps of the result and `seed_error` the same for the supplied seed (before fixed values are installed); `row_error` and `col_error` are absolute.
+
+### Zeros, Signs, Fixed Cells and Bounds
+
+- **Zeros are structural.** A zero cell of the seed stays zero; a line without nonzero free cells can only meet a total equal to its fixed cells.
+- **Signs are kept.** Positive free cells stay positive and negative ones negative.
+- **Fixed cells.** A cell whose lower and upper bounds are equal is fixed at that value and excluded from the balancing; `zero_diagonal="exact"` fixes the diagonal at zero.
+- **Bounds are checked, not imposed.** GRAS cannot enforce general bounds while rescaling: a result that violates them raises an error ([Example 2](#2-fixed-cells-an-exact-zero-diagonal-and-bounds)).
+
+### Rounding Safeguards
+
+An exactly balanced line keeps the factor one. A sole free nonzero cell receives the residual target directly, and two opposite cells at zero net share one scaled geometric mean. Negative targets use the reciprocal factor so that opposite totals are treated alike. For subnormal cells or a stalled table, GRAS can resolve successive single-cell lines directly; this shortcut is accepted only if all signs and both sets of totals match exactly. Large sums and ratios use scaled arithmetic.
+
+### Pure GRAS
+
+`gras(seed, b_row, b_col)` balances a complete table without the first stage. `igras(b_row, b_col, ival, impute=False)` does the same and returns an `IGRASResult`: `ival` must then be complete and finite (its zeros are structural), bounds, `ibounds` and an exact zero diagonal still apply, while solver options, hooks, `update` and a soft zero diagonal (`zero_diagonal=True`) are errors; `fit` and the other first-stage attributes are *None*.
+
+### Fitted Table and Completed Data (`update`)
+
+`x` is the balanced table and meets the totals. By default `data` is a copy of `x`. With `update=True`, `data` takes the observed (non-*nan*) cells of the prior and the imputed cells of `x`; its totals then generally no longer hold ([Example 5](#5-update-restoring-the-observed-cells)). The table passed to GRAS is always the full fit.
+
+## Examples
+
+Each example below (and the Quick Start) is self-contained; the output shown was produced by running it with pyigras 1.0.2 and pytmpinvi 5.1.2.
+
+### 1. Pure GRAS: Rebalancing a Complete Table
+
+A complete signed table is rebalanced to new totals, with and without `igras()`.
 
 ```python
-h = igras([13.75, -8.5], [8.5, -5.25, 2], [[4, -1, 3], [1, -5, -2]], impute=False)
-print(h.x)  # [[8, -0.25, 6], [0.5, -5, -4]]
+import numpy as np
+from igras import gras, igras
+
+# pure GRAS: rebalance a complete signed table to new totals
+seed = [[4, -1, 3],
+        [1, -5, -2]]
+b_row = [13.75, -8.5]
+b_col = [8.5, -5.25, 2]
+
+g = gras(seed, b_row, b_col)  # balancing only
+h = igras(b_row, b_col, seed, impute=False)  # the same through igras()
+
+print("balanced table:")
+print(np.round(g.x, 4))
+print("sweeps:", g.iterations, " converged:", g.converged)
+print("same table from igras(impute=False):",
+      np.array_equal(g.x, h.x), " fit:", h.fit)
+
+# the result is r_i * s_j * a_ij for positive and a_ij / (r_i * s_j) for
+# negative cells, with row factors r = (4, 1) and column factors
+# s = (0.5, 1, 0.5)
+a = np.array(seed, float)
+k = np.outer([4, 1], [0.5, 1, 0.5])
+print("check of the factors:",
+      np.allclose(g.x, np.where(a > 0, a * k, a / k)))
 ```
 
-The first stage is not run, so `ival` must be complete and its zeros are
-structural. Bounds and an exact zero diagonal still apply. Solver options,
-hooks, `update` and a soft zero diagonal are errors, and `fit` is `None`. `gras()` does the same
-and returns only the balancing result.
+Output:
 
-**Precision.** A row or column is accepted when its absolute gap is at most
-`tolerance` times its scale: the largest of 1, the absolute target and the
-largest absolute free cell of that row or column (fixed cells do not count).
-The tolerance is therefore relative to the size of the cells, not of the total.
-**A small net total of large cells can be missed completely or have the
-opposite sign, even when the supplied table is returned unchanged.** With cells
-near 1e6 and a target near 0, the gap can reach about 1e-4 at the default
-`1e-10` and about 1 at `1e-6`. A `RuntimeWarning` is issued when a nonzero
-target is missed by at least its own size. Check `row_error` and `col_error`,
-the largest absolute gaps, against the precision you need in your units, and
-tighten the tolerance if necessary.
+```text
+balanced table:
+[[ 8.   -0.25  6.  ]
+ [ 0.5  -5.   -4.  ]]
+sweeps: 28  converged: True
+same table from igras(impute=False): True  fit: None
+check of the factors: True
+```
 
-A looser tolerance such as `1e-6` needs fewer sweeps and suits tables in which
-such gaps are immaterial. Tolerances below about `1e-14` may be unattainable in
-double precision and end in a convergence error. Slowly converging, nearly
-decomposable tables may need a looser tolerance or a higher sweep limit.
-`error` is the maximum of the individually scaled gaps; `seed_error` is the
-same for the supplied seed, before fixed values are installed. The comparison
-uses unrounded gaps and cutoffs; reported errors are rounded.
+- The worked example in [In Plain Terms](#a-worked-example) follows the first sweep of this table.
+- `igras(..., impute=False)` returns the same table; its `fit` is *None* because TMPinvi is not called.
 
-An exactly balanced margin has multiplier one. A sole free nonzero cell
-receives the residual target directly; two opposite cells at zero net
-share one scaled geometric mean. Negative targets use the reciprocal
-multiplier so opposite margins round symmetrically. For subnormal cells
-or a stalled table, GRAS can resolve successive singletons directly.
-It accepts this shortcut only if all signs and both sets of margins
-match exactly. Large sums and ratios use scaled arithmetic.
+### 2. Fixed Cells, an Exact Zero Diagonal and Bounds
 
-Use ungrouped equality margins, no `Z` or `symmetric`. Invalid inputs, replaced
-cells, impossible support and final bound violations raise `IGRASInputError`;
-numeric failure or exhaustion raises `FloatingPointError` or `RuntimeError`.
-First-stage errors propagate. Balanced accounts do not imply predictive accuracy.
-See [Temurshoev, Miller & Bouwmeester (2013)](https://doi.org/10.1080/09535314.2012.746645).
+A 3 × 3 table is balanced with all cells free, with one fixed cell, with an exact zero diagonal and with bounds that the result violates.
+
+```python
+import numpy as np
+from igras import gras
+
+# a 3 x 3 table with new totals: free cells, a fixed cell, an exact zero
+# diagonal and bounds checked on the result
+seed = [[1, 2, 3],
+        [4, 1, 1],
+        [2, 5, 1]]
+b_row = [7, 6, 9]
+b_col = [8, 9, 5]
+
+free = gras(seed, b_row, b_col)
+fixed = [(None, None)] * 9
+fixed[2] = (3, 3)  # x[0, 2] = 3 (row-major position 2)
+held = gras(seed, b_row, b_col, bounds=fixed)
+zero = gras(seed, b_row, b_col, zero_diagonal="exact")
+
+print("all cells free:")
+print(np.round(free.x, 4))
+print("x[0, 2] fixed at 3:")
+print(np.round(held.x, 4))
+print("exact zero diagonal:")
+print(np.round(zero.x, 4))
+
+try:
+    gras(seed, b_row, b_col, bounds=(0, 5))  # every cell in [0, 5]
+except Exception as e:
+    print(type(e).__name__ + ":", e)
+```
+
+Output:
+
+```text
+all cells free:
+[[1.3458 2.4565 3.1978]
+ [4.207  0.9599 0.8331]
+ [2.4472 5.5836 0.9692]]
+x[0, 2] fixed at 3:
+[[1.4252 2.5748 3.    ]
+ [4.1439 0.9358 0.9203]
+ [2.4309 5.4894 1.0797]]
+exact zero diagonal:
+[[0.     2.9491 4.0509]
+ [5.0509 0.     0.9491]
+ [2.9491 6.0509 0.    ]]
+IGRASInputError: balanced table violates bounds
+```
+
+- Bounds are given as one `(low, high)` pair for all cells or one pair per cell in row-major order, with *None* for an open end; equal ends fix a cell.
+- The bounds `(0, 5)` are not imposed during balancing: the balanced cell x[2, 1] = 5.58 exceeds 5, so an error is raised instead of a table.
+
+### 3. Precision: Small Totals of Large Cells
+
+Row 1 nets two cells of about 1e6 to a total of 1. The tolerance is relative to the cells, so a loose tolerance accepts the seed, whose row total is 0.
+
+```python
+import warnings
+import numpy as np
+from igras import gras
+
+# row 1 nets two large cells to a small total of 1: the tolerance is
+# relative to the size of the cells (about 1e6), not of the total
+seed = [[1e6, -1e6],
+        [2, 3]]
+b_row = [1, 5]
+b_col = [1000003, -999997]
+
+for tol in (1e-10, 1e-4):
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        g = gras(seed, b_row, b_col, tolerance=tol)
+    print(f"tolerance {tol:g}: sweeps {g.iterations}, "
+          f"row sums {np.round(g.x.sum(axis=1), 6)}, "
+          f"row_error {g.row_error:.3g}")
+    for item in w:
+        print("  warning:", item.message)
+```
+
+Output:
+
+```text
+tolerance 1e-10: sweeps 2, row sums [1. 5.], row_error 4.88e-14
+tolerance 0.0001: sweeps 0, row sums [0. 5.], row_error 1
+  warning: GRAS: row 1 misses its target 1 by 1 (nonzero targets missed by at least their own size: 1); tighten the tolerance if such totals matter
+```
+
+- At `1e-4`, a gap of 1 is within 1e-4 × 1e6 = 100, so the seed is accepted at sweep 0 and the *RuntimeWarning* reports the missed total.
+- At the default tolerance the total is met. Always compare `row_error` and `col_error` with the precision your totals need.
+
+### 4. Convergence and the Sweep Limit
+
+Too few sweeps for a tight tolerance raise an error; a looser tolerance or more sweeps succeed.
+
+```python
+from igras import gras
+
+seed = [[4, -1, 3], [1, -5, -2]]
+b_row = [13.75, -8.5]
+b_col = [8.5, -5.25, 2]
+
+# too few sweeps for a tight tolerance: an error, never a silent result
+try:
+    gras(seed, b_row, b_col, tolerance=1e-12, iterations=5)
+except RuntimeError as e:
+    print("RuntimeError:", e)
+
+# a looser tolerance or more sweeps
+for tol, its in ((1e-4, 1000), (1e-12, 1000)):
+    g = gras(seed, b_row, b_col, tolerance=tol, iterations=its)
+    print(f"tolerance {tol:g}: {g.iterations} sweeps, "
+          f"error {g.error:.2e}")
+```
+
+Output:
+
+```text
+RuntimeError: GRAS did not converge in 5 sweeps at tolerance 1e-12 (error 0.00624029); allow more sweeps or a looser tolerance
+tolerance 0.0001: 11 sweeps, error 5.52e-05
+tolerance 1e-12: 34 sweeps, error 7.38e-13
+```
+
+- The error message gives the scaled error reached; if it keeps shrinking with more sweeps, the table converges slowly rather than not at all.
+
+### 5. `update`: Restoring the Observed Cells
+
+```python
+import numpy as np
+from igras import igras
+
+# observed cells (ival) are soft in TMPinvi: x_seed and x move them, while
+# update=True restores them in data (whose totals then no longer hold)
+v = [[2.59, -2.53, 3.59],
+     [np.nan, -4.91, np.nan]]
+b_row = [8.9, -6.2]
+b_col = [5.4, -6, 3.3]
+f = igras(b_row, b_col, v, r=1, alpha=1, gras_tolerance=1e-12,
+          update=True)
+
+print("x (balanced):")
+print(np.round(f.x, 4))
+print("data (observed cells restored, imputed cells from x):")
+print(np.round(f.data, 4))
+print("row sums of x:   ", np.round(f.x.sum(axis=1), 4))
+print("row sums of data:", np.round(f.data.sum(axis=1), 4))
+```
+
+Output:
+
+```text
+x (balanced):
+[[ 4.4 -1.   5.5]
+ [ 1.  -5.  -2.2]]
+data (observed cells restored, imputed cells from x):
+[[ 2.59 -2.53  3.59]
+ [ 1.   -4.91 -2.2 ]]
+row sums of x:    [ 8.9 -6.2]
+row sums of data: [ 3.65 -6.11]
+```
+
+- Use `x` when the totals matter and `data` when the observed cells must be kept as reported.
+
+### 6. Hooks and Callable Bounds
+
+`preestimation()` completes the prior from outside information, a callable `ibounds` derives sign restrictions from it, and `postestimation()` reports the TMPinvi fit.
+
+```python
+import numpy as np
+from igras import igras
+
+# hooks: preestimation() completes the prior from outside information,
+# a callable ibounds derives sign restrictions from it, postestimation()
+# reports the TMPinvi fit
+def prior(v):
+    v[1, 0], v[1, 2] = 1.0, -2.0  # in place
+
+def signs(v):
+    return [(0, None) if c > 0 else (None, 0) for c in v.ravel()]
+
+def report(model):
+    print("TMPinvi fit:", model.status["step1"],
+          f"residual {model.residual:.1e}")
+
+v = np.array([[2.59, -2.53, 3.59],
+              [np.nan, -4.91, np.nan]])
+f = igras([8.9, -6.2], [5.4, -6, 3.3], v, r=1, alpha=1,
+          preestimation=prior, ibounds=signs, postestimation=report)
+print("x_seed:")
+print(np.round(f.x_seed, 4))
+print("x:")
+print(np.round(f.x, 4))
+print("signs kept:", bool(np.all(np.sign(f.x) == np.sign(v))))
+```
+
+Output:
+
+```text
+TMPinvi fit: converged residual 2.7e+00
+x_seed:
+[[ 4.0236 -1.2197  4.9903]
+ [ 1.0486 -4.9847 -1.9847]]
+x:
+[[ 4.4384 -1.0142  5.4758]
+ [ 0.9616 -4.9858 -2.1758]]
+signs kept: True
+```
+
+- The hooks are those of pytmpinvi and run once, around the single TMPinvi fit; `ibounds` replaces `bounds` in both stages.
+
+### 7. Reading the Diagnostics
+
+```python
+import numpy as np
+from igras import igras
+
+v = [[2.59, -2.53, 3.59],
+     [np.nan, -4.91, np.nan]]
+f = igras([8.9, -6.2], [5.4, -6, 3.3], v, r=1, alpha=1)
+
+# the last line of summary() describes the balancing step
+print(f.summary().splitlines()[-1])
+g = f.gras
+print("converged:", g.converged, " sweeps:", g.iterations)
+print(f"scaled error: seed {g.seed_error:.3g}, result {g.error:.3g}")
+print(f"largest absolute gaps: rows {g.row_error:.1e}, "
+      f"columns {g.col_error:.1e}")
+print("TMPinvi: full", f.full, " replaced cells", int(np.sum(f.replaced)))
+```
+
+Output:
+
+```text
+GRAS: 18 sweeps; scaled error 0.124719 -> 6.43227e-11; absolute row/column gaps 3.98801e-10, 6.66134e-16
+converged: True  sweeps: 18
+scaled error: seed 0.125, result 6.43e-11
+largest absolute gaps: rows 4.0e-10, columns 6.7e-16
+TMPinvi: full True  replaced cells 0
+```
+
+- `summary()` returns the TMPinvi summary followed by this GRAS line (`summary(display=True)` also prints it); for a reduced model use `summary(i)` for block `i`.
+- At the default tolerance the largest row gap is 4e-10, against a tolerance of 1e-10 × 5.5 (the largest cell of row 1).
+
+## User Reference
+
+```python
+igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
+      preestimation=None, postestimation=None, update=False,
+      zero_diagonal=False, gras_tolerance=1e-10, gras_iterations=1000,
+      impute=True, **options)
+
+gras(seed, b_row, b_col, tolerance=1e-10, iterations=1000, *,
+     bounds=None, zero_diagonal=False)
+```
+
+### igras()
+
+`b_row`, `b_col` : *array_like*<br>
+Row and column totals (ungrouped equality totals with the same grand total).
+
+`ival` : *array_like* or *None*, default = *None*<br>
+Prior table of shape (`len(b_row)`, `len(b_col)`) with *np.nan* for missing cells, passed to TMPinvi. With `impute=False` it is the seed and must be complete and finite.
+
+`ibounds`, `bounds` : default = *None*<br>
+Cell bounds as in pytmpinvi: one `(low, high)` pair or one pair per cell (row-major, *None* for an open end). `ibounds` may also be a function of the prior and overrides `bounds`. The same bounds are used by GRAS: equal ends fix a cell, and the balanced table must satisfy them.
+
+`preestimation`, `postestimation` : *callable* or *None*, default = *None*<br>
+Hooks of pytmpinvi: `preestimation(v)` may edit the prior in place; `postestimation(model)` receives the seed model (or `(model, i)` for each final block of a reduced model).
+
+`update` : *bool*, default = *False*<br>
+If *True*, `data` takes the observed cells of the prior and the imputed cells of `x`.
+
+`zero_diagonal` : *bool* or *"exact"*, default = *False*<br>
+*True* is a soft prior of TMPinvi only; *"exact"* fixes the diagonal at zero in both stages.
+
+`gras_tolerance` : *float*, default = *1e-10*<br>
+Stopping tolerance of GRAS, in (0, 1); see [Stopping and Precision](#stopping-and-precision).
+
+`gras_iterations` : *int*, default = *1000*<br>
+Maximum number of GRAS sweeps.
+
+`impute` : *bool*, default = *True*<br>
+If *False*, TMPinvi is not called and `ival` is balanced directly ([Pure GRAS](#pure-gras)).
+
+`**options`<br>
+Other arguments of `tmpinvi()` (e.g. `alpha=1` for an L2 fit, `r`, `reduced=(3, 3)` for blocks, `sweep_limit`), passed unchanged.
+
+### gras()
+
+`seed` : *array_like*<br>
+Complete, real and finite table; its zeros are structural.
+
+`b_row`, `b_col` : *array_like*<br>
+Row and column totals with the same grand total.
+
+`tolerance` : *float*, default = *1e-10*<br>
+Stopping tolerance in (0, 1).
+
+`iterations` : *int*, default = *1000*<br>
+Maximum number of sweeps (a positive integer).
+
+`bounds` : default = *None*<br>
+One `(low, high)` pair or one per cell; equal ends fix a cell, and the result must satisfy all bounds.
+
+`zero_diagonal` : *False* or *"exact"*, default = *False*<br>
+*"exact"* fixes the diagonal at zero (the diagonal bounds must admit zero).
+
+### Returns
+
+*IGRASResult* (from `igras()`)
+
+`IGRASResult.x` : *np.ndarray*<br>
+Balanced table.
+
+`IGRASResult.x_seed` : *np.ndarray*<br>
+Seed passed to GRAS (the TMPinvi fit, or `ival` with `impute=False`).
+
+`IGRASResult.data` : *np.ndarray*<br>
+Completed data: a copy of `x`, or with `update=True` the observed cells restored.
+
+`IGRASResult.gras` : *GRASResult*<br>
+Diagnostics of the balancing (below).
+
+`IGRASResult.fit`, `model`, `full`, `replaced`, `check`, `sweeps`, `converged`<br>
+The TMPinvi result and its diagnostics (*None* with `impute=False`).
+
+`IGRASResult.summary(i=None, display=False)`<br>
+Text of the TMPinvi summary (block `i` of a reduced model) followed by one GRAS line; printed if `display=True`.
+
+*GRASResult* (from `gras()`)
+
+`GRASResult.x` : *np.ndarray*<br>
+Balanced table.
+
+`GRASResult.converged` : *bool*<br>
+*True* for every returned result (failure raises an error).
+
+`GRASResult.iterations` : *int*<br>
+Number of completed sweeps (0 if the seed already meets the totals).
+
+`GRASResult.seed_error`, `GRASResult.error` : *float*<br>
+Largest scaled gap of the seed and of the result.
+
+`GRASResult.row_error`, `GRASResult.col_error` : *float*<br>
+Largest absolute row and column gaps of the result.
+
+## Warnings and Troubleshooting
+
+Errors and warnings come from the two stages:
+
+- **Input errors** of `igras()` and `gras()` raise an *IGRASInputError* (a subclass of *ValueError*).
+- **Numerical failures** of GRAS raise a *FloatingPointError*, and exhausting the sweep limit a *RuntimeError*; no table is returned.
+- **A missed small total** issues a *RuntimeWarning* and the table is returned ([Example 3](#3-precision-small-totals-of-large-cells)).
+- **Errors and warnings of the first stage** (pytmpinvi, pytmpinv, pyclsp) are passed on unchanged; see the pytmpinvi README.
+
+| Message | Cause and remedy |
+|---|---|
+| *IGRASInputError*: X must be complete, real and finite. / with impute=False, ival must be complete, real and finite | A seed, total or bound with *nan*, *inf* or complex values. |
+| *IGRASInputError*: tolerance must be in (0, 1) / iterations must be a positive integer | Invalid `tolerance` (`gras_tolerance`) or `iterations` (`gras_iterations`). |
+| *IGRASInputError*: targets must be vectors / seed dimensions do not match margins / inconsistent grand totals | The totals must be vectors matching the table, and the row and column totals must have the same sum (within the tolerance). |
+| *IGRASInputError*: supply one (low, high) pair or one per cell / invalid lower or upper bounds | Malformed bounds or low > high. |
+| *IGRASInputError*: use zero_diagonal='exact' for a hard diagonal / standalone zero_diagonal must be False or 'exact' / diagonal bounds must admit zero | `zero_diagonal=True` is a soft TMPinvi prior; GRAS needs *"exact"*, and the diagonal bounds must contain zero. |
+| *IGRASInputError*: infeasible signs or empty support | A row or column cannot reach its target with the signs and zeros of the seed (e.g. a positive target with only negative or zero cells). Check the seed or the totals. |
+| *IGRASInputError*: balanced table violates bounds | The balanced table breaks a bound that is not fixed; GRAS cannot impose such bounds. Widen them or fix the cells concerned. |
+| *IGRASInputError*: require ungrouped equality margins without Z or symmetric / cannot balance a fit with replaced cells | Unsupported first-stage options, or a TMPinvi fit with cells set to `replace_value`. |
+| *IGRASInputError*: impute must be True or False / impute=False accepts no solver options, hooks, update or soft zero_diagonal | Options that require the first stage, used without it. |
+| *FloatingPointError*: nonfinite GRAS sum / invalid GRAS factor / GRAS lost a free-cell sign | The arithmetic left the range of double precision or a cell lost its sign; usually a table with extreme cell ranges. Rescale the data. |
+| *RuntimeError*: GRAS did not converge in N sweeps at tolerance T (error E); allow more sweeps or a looser tolerance | Increase `iterations` (`gras_iterations`) or loosen the tolerance; very small tolerances may be unattainable ([Example 4](#4-convergence-and-the-sweep-limit)). |
+| *RuntimeWarning*: GRAS: row/column i misses its target t by g (…); tighten the tolerance if such totals matter | A nonzero total missed by at least its own size, accepted because the cells of that line are large. Tighten the tolerance. |
+
+## Limitations
+
+- **Totals, not accuracy.** A balanced table meets its totals; it is not therefore a better estimate of the true table. The result depends on the seed.
+- **Ungrouped equality totals.** The first stage must use ungrouped totals (`i`, `j` = 1) without `Z` or `symmetric`; inequality totals are not supported.
+- **Bounds are checked only.** Only fixed cells and an exact zero diagonal are imposed during balancing; other bounds are verified on the result.
+- **Zeros cannot become nonzero.** A total that needs a cell that is zero in the seed cannot be met (`infeasible signs or empty support`).
+- **Relative tolerance.** Small totals of large cells are met only to the precision of the cells ([Stopping and Precision](#stopping-and-precision)).
+- **Slow convergence.** Nearly decomposable tables can need many thousands of sweeps.
+- **Dense matrices.** All tables are dense NumPy arrays; the first stage inherits the size limits of pytmpinvi.
+
+## Citing
+
+If you use iGRAS in your work, please cite the methods:
+
+Temurshoev, U., Miller, R. E., & Bouwmeester, M. C. (2013). A note on the GRAS method. *Economic Systems Research*, *25*(3), 361–367. [https://doi.org/10.1080/09535314.2012.746645](https://doi.org/10.1080/09535314.2012.746645)
+
+Bolotov, I. (2025). CLSP: Linear Algebra Foundations of a Modular Two-Step Convex Optimization-Based Estimator for Ill-Posed Problems. *Mathematics*, *13*(21), 3476. [https://doi.org/10.3390/math13213476](https://doi.org/10.3390/math13213476)
+
+and the version of the package you used (`igras.__version__`):
+
+pyigras, version 1.0.2: Imputation-Initialized Generalized RAS [Python package]. [https://github.com/econcz/pyigras](https://github.com/econcz/pyigras)
+
+```bibtex
+@article{temurshoev2013gras,
+  author  = {Temurshoev, U. and Miller, R. E. and Bouwmeester, M. C.},
+  title   = {A Note on the {GRAS} Method},
+  journal = {Economic Systems Research},
+  year    = {2013},
+  volume  = {25},
+  number  = {3},
+  pages   = {361--367},
+  doi     = {10.1080/09535314.2012.746645}
+}
+
+@article{bolotov2025clsp,
+  author  = {Bolotov, I.},
+  title   = {{CLSP}: Linear Algebra Foundations of a Modular Two-Step Convex
+             Optimization-Based Estimator for Ill-Posed Problems},
+  journal = {Mathematics},
+  year    = {2025},
+  volume  = {13},
+  number  = {21},
+  pages   = {3476},
+  doi     = {10.3390/math13213476}
+}
+
+@software{pyigras,
+  title   = {pyigras: Imputation-Initialized Generalized {RAS}},
+  version = {1.0.2},
+  url     = {https://github.com/econcz/pyigras}
+}
+```
+
+## Acknowledgments
+
+The preparation of versions 1.0.0 and 1.0.2 — code, tests and documentation — was assisted by Claude (Anthropic), an AI assistant.
+
+## Bibliography
+
+Bolotov, I. (2025). CLSP: Linear Algebra Foundations of a Modular Two-Step Convex Optimization-Based Estimator for Ill-Posed Problems. *Mathematics*, *13*(21), 3476. [https://doi.org/10.3390/math13213476](https://doi.org/10.3390/math13213476)
+
+Temurshoev, U., Miller, R. E., & Bouwmeester, M. C. (2013). A note on the GRAS method. *Economic Systems Research*, *25*(3), 361–367. [https://doi.org/10.1080/09535314.2012.746645](https://doi.org/10.1080/09535314.2012.746645)
+
+## License
+
+MIT License — see the [LICENSE](https://github.com/econcz/pyigras/blob/main/LICENSE) file.

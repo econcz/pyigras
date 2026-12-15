@@ -18,10 +18,12 @@ def check(g, rows, cols, expected):
     dc = gaps(g.x.T, cols)
     # No fixed cell in these examples exceeds its targets or free cells.
     cells = abs(g.x)
-    scaled = max(max(dr / np.maximum(1, np.maximum(np.abs(rows), cells.max(1)))),
-                 max(dc / np.maximum(1, np.maximum(np.abs(cols), cells.max(0)))))
+    size_r = np.maximum(1, np.maximum(np.abs(rows), cells.max(1)))
+    size_c = np.maximum(1, np.maximum(np.abs(cols), cells.max(0)))
+    scaled = max(max(dr / size_r), max(dc / size_c))
     assert g.converged and scaled <= 1e-12
-    assert_allclose([g.error, g.row_error, g.col_error], [scaled, max(dr), max(dc)])
+    assert_allclose([g.error, g.row_error, g.col_error],
+                    [scaled, max(dr), max(dc)])
     return np.max(abs(g.x - expected)), max(max(dr), max(dc)), scaled
 
 
@@ -32,7 +34,8 @@ class TestBalance(unittest.TestCase):
              [[8, -.25, 6], [.5, -5, -4]]),
             ([[4, -1, 3], [1, 5, -2]], [13.75, 1.5], [8.5, 4.75, 2],
              [[8, -.25, 6], [.5, 5, -4]]),
-            ([[1, 0, 2], [3, 4, 0]], [4, 15], [5, 12, 2], [[2, 0, 2], [3, 12, 0]])]
+            ([[1, 0, 2], [3, 4, 0]], [4, 15], [5, 12, 2],
+             [[2, 0, 2], [3, 12, 0]])]
         a, r, c, x = examples[0]
         examples.append((np.transpose(a), c, r, np.transpose(x)))
         gaps = []
@@ -123,7 +126,8 @@ class TestBalance(unittest.TestCase):
                                             [149908, 149908, -299816]])
         t = np.nextafter(0., 1.)
         for s in (t, -t):
-            g = gras([[4*np.sign(s), s], [s, 0]], [2*s, s], [2*s, s], iterations=1)
+            g = gras([[4*np.sign(s), s], [s, 0]], [2*s, s], [2*s, s],
+                     iterations=1)
             np.testing.assert_array_equal(g.x, [[s, s], [s, 0]])
         g = gras([[4,t,-t], [0,-t,t]], [1,0], [1,0,0], iterations=1)
         np.testing.assert_array_equal(g.x, [[1,t,-t], [0,-t,t]])
@@ -150,7 +154,8 @@ class TestBalance(unittest.TestCase):
         # the spacing of its cells is larger. The tolerance is relative to
         # the largest of one, the target and the free cells of the margin.
         a = np.array([[.5, -.5], [.5, 14.]])
-        runs = [gras(s*a, [0, 8*s], [2*s, 6*s]) for s in (1., 2.**21, 2.**25, -2.**21)]
+        runs = [gras(s*a, [0, 8*s], [2*s, 6*s])
+                for s in (1., 2.**21, 2.**25, -2.**21)]
         for s, g in zip((1., 2.**21, 2.**25, -2.**21), runs):
             assert_allclose(g.x / s, [[1, -1], [1, 7]], rtol=1e-9)
             self.assertLessEqual(g.error, 1e-10)
@@ -171,12 +176,15 @@ class TestBalance(unittest.TestCase):
                         ([[0]], [1], [1]), ([[1]], [np.nan], [1])]:
             with self.assertRaises(IGRASInputError):
                 gras(a, r, c)
-        for opts in (dict(tolerance=0), dict(tolerance=np.inf), dict(iterations=0),
-                     dict(iterations=1.5), dict(bounds=(0, 1)), dict(bounds=(2, 1)),
-                     dict(bounds=(complex_cell, None)), dict(bounds=("1", "2"))):
+        for opts in (dict(tolerance=0), dict(tolerance=np.inf),
+                     dict(iterations=0), dict(iterations=1.5),
+                     dict(bounds=(0, 1)), dict(bounds=(2, 1)),
+                     dict(bounds=(complex_cell, None)),
+                     dict(bounds=("1", "2"))):
             with self.assertRaises(IGRASInputError):
                 gras([[1]], [2], [2], **opts)
-        with self.assertRaisesRegex(RuntimeError, "in 1 sweeps at tolerance 1e-10"):
+        with self.assertRaisesRegex(RuntimeError,
+                                    "in 1 sweeps at tolerance 1e-10"):
             gras([[1, 0, 2], [3, 4, 0]], [4, 15], [5, 12, 2], iterations=1)
 
 
@@ -196,7 +204,8 @@ class TestEstimator(unittest.TestCase):
         assert_allclose(f.x_seed, seed, atol=1e-10, rtol=0)
         assert_allclose(f.x_seed, tmpinvi(**d).x)
         assert_allclose(f.x, gras(f.x_seed, d["b_row"], d["b_col"], 1e-12).x)
-        print("Analytic seed, cell, margin, scaled:", np.max(abs(f.x_seed - seed)),
+        print("Analytic seed, cell, margin, scaled:",
+              np.max(abs(f.x_seed - seed)),
               *check(f.gras, d["b_row"], d["b_col"], x))
         assert_allclose(f.data, np.where(np.isnan(d["ival"]), x, d["ival"]))
         self.assertIn("before balancing", f.summary())
@@ -237,7 +246,8 @@ class TestEstimator(unittest.TestCase):
         assert_array_equal(z.x.diagonal(), np.zeros(3))
 
     def test_rejections(self):
-        for opts in (dict(symmetric=True), dict(i=2), dict(j=2), dict(S=np.eye(5)),
+        for opts in (dict(symmetric=True), dict(i=2), dict(j=2),
+                     dict(S=np.eye(5)),
                      dict(Z=np.eye(6)), dict(gras_iterations=-1)):
             with self.assertRaises(IGRASInputError):
                 igras(**self.args, **opts)
@@ -252,7 +262,9 @@ class PrecisionWarningTest(unittest.TestCase):
     def test_small_total_of_large_cells(self):
         s = 1e9
         a = [[s, -s + .0625], [-s, s - .0625]]
-        with self.assertWarnsRegex(RuntimeWarning, "row 1 misses its target -0.01 by 0.0725.*size: 2"):
+        with self.assertWarnsRegex(RuntimeWarning,
+                                   "row 1 misses its target -0.01 by 0.0725"
+                                   ".*size: 2"):
             g = gras(a, [-.01, .01], [0, 0])
         assert_array_equal(g.x, a)
         self.assertEqual((g.iterations, g.row_error), (0, .0725))
@@ -273,22 +285,27 @@ class PureGRASTest(unittest.TestCase):
         np.testing.assert_array_equal(f.x, g.x)
         np.testing.assert_array_equal(f.data, g.x)
         np.testing.assert_array_equal(f.x_seed, a)
-        np.testing.assert_allclose(f.x, [[8, -.25, 6], [.5, -5, -4]], atol=1e-10)
+        np.testing.assert_allclose(f.x, [[8, -.25, 6], [.5, -5, -4]],
+                                   atol=1e-10)
         self.assertEqual(f.gras.iterations, g.iterations)
-        for name in ("fit", "full", "model", "replaced", "sweeps", "converged", "check"):
+        for name in ("fit", "full", "model", "replaced", "sweeps",
+                     "converged", "check"):
             self.assertIsNone(getattr(f, name))
         self.assertIn("no imputation", f.summary())
         seen = []
         f = igras([1, 1], [1, 1], [[5, 1], [1, 5]], impute=False,
-                  zero_diagonal="exact", ibounds=lambda v: seen.append(v) or (0, 2))
+                  zero_diagonal="exact",
+                  ibounds=lambda v: seen.append(v) or (0, 2))
         np.testing.assert_array_equal(f.x, [[0, 1], [1, 0]])
         self.assertEqual(len(seen), 1)
 
     def test_rejected_options(self):
         a, r, c = [[4, -1, 3], [1, -5, -2]], [13.75, -8.5], [8.5, -5.25, 2]
-        for bad in (dict(alpha=1), dict(i=1), dict(j=1), dict(update=True), dict(zero_diagonal=True),
+        for bad in (dict(alpha=1), dict(i=1), dict(j=1), dict(update=True),
+                    dict(zero_diagonal=True),
                     dict(preestimation=print), dict(postestimation=print)):
-            with self.subTest(bad), self.assertRaisesRegex(IGRASInputError, "impute=False accepts"):
+            with self.subTest(bad), self.assertRaisesRegex(
+                    IGRASInputError, "impute=False accepts"):
                 igras(r, c, a, impute=False, **bad)
         for v in (None, [[4, np.nan, 3], [1, -5, -2]]):
             with self.assertRaisesRegex(IGRASInputError, "must be complete"):

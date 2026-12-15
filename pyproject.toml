@@ -1,6 +1,6 @@
 [project]
 name = "pyigras"
-version = "1.0.0"
+version = "1.0.2"
 description = "Imputation-Initialized Generalized RAS"
 readme = "README.md"
 requires-python = ">=3.11"

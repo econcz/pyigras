@@ -1,4 +1,8 @@
-"""Impute once with stock TMPinvi and balance the whole fitted table."""
+"""Imputation-Initialized Generalized RAS (iGRAS).
+
+Stage one fits the complete table once with ordinary TMPinvi; stage two
+balances the whole fitted table to the row and column totals with GRAS.
+"""
 from copy import deepcopy
 
 import numpy as np
@@ -8,20 +12,51 @@ from .balance import IGRASInputError, _array, _targets, gras
 
 
 class IGRASResult:
-    """`fit` retains TMPinvi's model(s) and checks; `gras` describes `x`.
+    """Result of :func:`igras`.
 
-    `fit` and the fields taken from it are None after impute=False.
+    Attributes
+    ----------
+    fit : TMPinvi result or None
+        The stage-one fit, unchanged (None after ``impute=False``).
+    gras : GRASResult
+        The stage-two balancing of the whole table.
+    x_seed : np.ndarray
+        Table passed to GRAS: the TMPinvi estimate, or ``ival`` after
+        ``impute=False``.
+    x : np.ndarray
+        Balanced table; its rows and columns meet the targets.
+    data : np.ndarray
+        Completed data: a copy of ``x``, or with ``update=True`` the
+        observed cells of ``ival`` restored (margins may then fail).
+    full, model, replaced, sweeps, converged, check
+        Copied from ``fit``; they describe stage one (None after
+        ``impute=False``).
     """
 
     def __init__(self, fit, result, data, seed=None):
         self.fit, self.gras = fit, result
         self.x_seed = fit.x.copy() if fit is not None else seed
         self.x, self.data = result.x, data
-        for name in ("full", "model", "replaced", "sweeps", "converged", "check"):
+        for name in ("full", "model", "replaced", "sweeps", "converged",
+                     "check"):
             setattr(self, name, None if fit is None else getattr(fit, name))
 
     def summary(self, i=None, display=False):
-        """Report a seed model (block i, zero-based) and whole-table balance."""
+        """Describe both stages.
+
+        Parameters
+        ----------
+        i : int, optional
+            Zero-based block of a reduced TMPinvi fit to report.
+        display : bool, default = False
+            Print the text as well as returning it.
+
+        Returns
+        -------
+        str
+            The TMPinvi summary (or a note that no imputation was run)
+            followed by one line on the GRAS step.
+        """
         g = self.gras
         first = ("Supplied table (no imputation)" if self.fit is None else
                  f"TMPinvi (before balancing)\n{self.fit.summary(i=i)}")
@@ -38,38 +73,95 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
           preestimation=None, postestimation=None, update=False,
           zero_diagonal=False, gras_tolerance=1e-10, gras_iterations=1000,
           impute=True, **options):
-    """Estimate a full or reduced TMPinvi seed, then balance it once.
+    """Impute a table with TMPinvi, then balance it with GRAS.
 
-    Pass ordinary solver options (e.g. r, alpha, reduced) by keyword.
-    NaN denotes unknown prior cells. update restores observed cells in
-    result.data only; result.x always contains the balanced matrix.
-    Callable ibounds runs after preestimation, as in tmpinvi. Grouping,
-    slack margins, Z and symmetric are incompatible with this operation.
+    Stage one calls ordinary ``tmpinvi`` once to estimate every cell of
+    the table from the totals and any known cells. Stage two balances
+    the whole fitted table, ``x_seed``, so that each row and column meets
+    its target exactly up to the tolerance, keeping zeros, signs, fixed
+    cells and bounds.
 
-    impute=False skips TMPinvi and balances ival itself (pure GRAS). ival
-    must then be complete, and its zeros are structural. Bounds and
-    zero_diagonal='exact' still apply; solver options, hooks, update and
-    the soft zero_diagonal=True belong to the first stage and are errors.
+    Parameters
+    ----------
+    b_row : array_like, shape (m,)
+        Row totals.
+    b_col : array_like, shape (n,)
+        Column totals; their sum must equal that of ``b_row``.
+    ival : array_like, shape (m, n), optional
+        Prior table; NaN marks unknown cells. Observed cells are soft in
+        TMPinvi. With ``impute=False`` it is the complete seed.
+    ibounds : tuple, sequence of tuples or callable, optional
+        Cell bounds that override ``bounds``. A callable receives the
+        prior after ``preestimation`` and returns the bounds.
+    bounds : tuple or sequence of tuples, optional
+        One ``(low, high)`` pair or one per cell in row-major order;
+        ``None`` marks an open end. Used in both stages.
+    preestimation : callable, optional
+        ``preestimation(v)`` may edit the prior in place before the fit.
+    postestimation : callable, optional
+        Receives the TMPinvi model, or ``(model, index)`` per block.
+    update : bool, default = False
+        Restore the observed cells of ``ival`` in ``data`` (never in
+        ``x``).
+    zero_diagonal : bool or str, default = False
+        ``True`` is a soft prior in TMPinvi only; ``"exact"`` also fixes
+        the diagonal at zero in GRAS.
+    gras_tolerance : float, default = 1e-10
+        Relative stopping tolerance of GRAS (see :func:`gras`).
+    gras_iterations : int, default = 1000
+        Largest number of GRAS sweeps.
+    impute : bool, default = True
+        ``False`` skips TMPinvi and balances ``ival`` itself (pure GRAS);
+        solver options, hooks, ``update`` and ``zero_diagonal=True`` are
+        then errors.
+    **options
+        Passed to ``tmpinvi`` (e.g. ``r``, ``alpha``, ``reduced``).
+        Grouping (``i``, ``j``), slack margins, ``Z`` and ``symmetric``
+        are not supported.
+
+    Returns
+    -------
+    IGRASResult
+
+    Raises
+    ------
+    IGRASInputError, FloatingPointError, RuntimeError
+        As in :func:`gras`; also for unsupported options or a fit with
+        replaced cells. TMPinvi errors propagate.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from igras import igras
+    >>> v = [[2.59, -2.53, 3.59], [np.nan, -4.91, np.nan]]
+    >>> f = igras([8.9, -6.2], [5.4, -6, 3.3], v, r=1, alpha=1,
+    ...           gras_tolerance=1e-12)
+    >>> f.x.round(4).tolist()
+    [[4.4, -1.0, 5.5], [1.0, -5.0, -2.2]]
     """
     r, c = _targets(b_row, b_col, gras_tolerance, gras_iterations)
     if not isinstance(impute, (bool, np.bool_)):
         raise IGRASInputError("impute must be True or False")
     if not impute:
-        if (options or preestimation is not None or postestimation is not None
-                or update or (zero_diagonal is not False and zero_diagonal != "exact")):
-            raise IGRASInputError("impute=False accepts no solver options, hooks, "
-                                  "update or soft zero_diagonal")
+        if (options or preestimation is not None
+                or postestimation is not None or update
+                or (zero_diagonal is not False
+                    and zero_diagonal != "exact")):
+            raise IGRASInputError(
+                "impute=False accepts no solver options, hooks, update or "
+                "soft zero_diagonal")
         seed = _array(ival, "with impute=False, ival").copy()
         limits = bounds if ibounds is None else ibounds
         if callable(limits):
             limits = limits(seed.copy())
-        result = gras(seed, r, c, gras_tolerance, gras_iterations, bounds=limits,
-                      zero_diagonal=zero_diagonal)
+        result = gras(seed, r, c, gras_tolerance, gras_iterations,
+                      bounds=limits, zero_diagonal=zero_diagonal)
         return IGRASResult(None, result, result.x.copy(), seed)
     if (options.get("i", 1) != 1 or options.get("j", 1) != 1
             or options.get("symmetric", False) or options.get("Z") is not None
             or (options.get("S") is not None and np.any(options["S"]))):
-        raise IGRASInputError("require ungrouped equality margins without Z or symmetric")
+        raise IGRASInputError(
+            "require ungrouped equality margins without Z or symmetric")
     prior = limits = None
 
     def resolve(values):
@@ -86,8 +178,10 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
                   update=update, zero_diagonal=zero_diagonal, **options)
     if np.any(fit.replaced):
         raise IGRASInputError("cannot balance a fit with replaced cells")
-    result = gras(fit.x, r, c, gras_tolerance, gras_iterations, bounds=limits,
-                  zero_diagonal="exact" if zero_diagonal == "exact" else False)
+    result = gras(fit.x, r, c, gras_tolerance, gras_iterations,
+                  bounds=limits,
+                  zero_diagonal="exact" if zero_diagonal == "exact"
+                  else False)
     data = result.x.copy()
     if update and prior is not None:
         np.copyto(data, prior, where=~np.isnan(prior))
