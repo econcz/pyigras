@@ -24,6 +24,7 @@ The same estimator is available in R ([rigras](https://github.com/econcz/rigras)
 - [User Reference](#user-reference): [igras()](#igras), [gras()](#gras), [Returns](#returns)
 - [Warnings and Troubleshooting](#warnings-and-troubleshooting)
 - [Limitations](#limitations)
+- [What's New in 1.0.2](#whats-new-in-102)
 - [Citing](#citing)
 - [Acknowledgments](#acknowledgments) · [Bibliography](#bibliography) · [License](#license)
 
@@ -191,7 +192,7 @@ An exactly balanced line keeps the factor one. A sole free nonzero cell receives
 
 ## Examples
 
-Each example below (and the Quick Start) is self-contained; the output shown was produced by running it with pyigras 1.0.2 and pytmpinvi 5.1.2.
+Each example below (and the Quick Start) is self-contained; the output shown was produced by running it with pyigras 1.0.2 and pytmpinvi 5.1.2 on Python 3.12.
 
 ### 1. Pure GRAS: Rebalancing a Complete Table
 
@@ -621,6 +622,14 @@ Errors and warnings come from the two stages:
 - **Relative tolerance.** Small totals of large cells are met only to the precision of the cells ([Stopping and Precision](#stopping-and-precision)).
 - **Slow convergence.** Nearly decomposable tables can need many thousands of sweeps.
 - **Dense matrices.** All tables are dense NumPy arrays; the first stage inherits the size limits of pytmpinvi.
+
+## What's New in 1.0.2
+
+Documentation and layout only; numerical results are unchanged.
+
+- This README in the layout of the sibling packages, with a plain-language account of imputation and GRAS, a worked example, a formal statement of the method and runnable examples with their output.
+- Docstrings follow the NumPy style and contain doctests.
+- Code wrapped at 79–80 columns; comments in US English.
 
 ## Citing
 

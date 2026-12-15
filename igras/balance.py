@@ -343,7 +343,9 @@ def gras(seed, b_row, b_col, tolerance=1e-10, iterations=1000, *,
     not count). The test is applied at sweep zero and after every sweep,
     on unrounded gaps and cutoffs. A small net total of large cells can
     therefore be missed completely or have the opposite sign, even when
-    the seed is returned unchanged; a ``RuntimeWarning`` is issued when a
+    the seed is returned unchanged: with cells near 1e6 and a target near
+    0, the gap can reach about 1e-4 at the default 1e-10 and about 1 at
+    1e-6. A ``RuntimeWarning`` is issued when a
     nonzero target is missed by at least its own size. Check
     ``row_error`` and ``col_error`` against the precision needed in your
     units. Looser values such as 1e-6 need fewer sweeps; values below
