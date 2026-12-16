@@ -129,6 +129,35 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
         As in :func:`gras`; also for unsupported options or a fit with
         replaced cells. TMPinvi errors propagate.
 
+    Notes
+    -----
+    iGRAS works in two stages. First, one call of tmpinvi() estimates the
+    missing cells (NaN in ival) from the totals and the observed cells; the
+    fitted table, x_seed, is complete, but its totals are usually not exactly
+    right, since observed cells are soft. Second, gras() rescales the whole
+    fitted table until every row and column meets its total, keeping its zeros
+    and signs. With update=True, data takes the observed cells back, so that
+    its totals may no longer hold. For example, with ival = [[2.59, -2.53,
+    3.59], [nan, -4.91, nan]], row totals [8.9, -6.2] and column totals [5.4,
+    -6, 3.3], the seed (r=1, alpha=1) is [[4, -1.21, 5], [1.1, -5, -2]], whose
+    first row adds up to 7.79 instead of 8.9; GRAS returns [[4.4, -1, 5.5], [1,
+    -5, -2.2]], which meets every total.
+
+    Applications include updating input-output tables and social accounting
+    matrices to new totals (impute=False with the base-year table as the seed),
+    completing partially observed supply and use tables, regional tables and
+    trade matrices, and raking contingency tables. For a nonnegative seed, GRAS
+    is classical RAS, i.e. iterative proportional fitting. See gras() for the
+    formal statement, the stopping rule and the limitations.
+
+    References
+    ----------
+    .. [1] Bolotov, I. (2025). CLSP: Linear algebra foundations of a
+       modular two-step convex optimization-based estimator for ill-posed
+       problems. Mathematics, 13(21), 3476.
+    .. [2] Temurshoev, U., Miller, R. E., & Bouwmeester, M. C. (2013). A
+       note on the GRAS method. Economic Systems Research, 25(3), 361-367.
+
     Examples
     --------
     >>> import numpy as np

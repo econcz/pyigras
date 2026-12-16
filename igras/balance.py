@@ -337,6 +337,17 @@ def gras(seed, b_row, b_col, tolerance=1e-10, iterations=1000, *,
 
     Notes
     -----
+    In plain terms, each row is stretched or shrunk until it adds up to its
+    total: the positive cells are multiplied by one factor and the negative
+    cells divided by it. The same is then done for the columns, and these
+    sweeps repeat until every row and column is within the tolerance. Zeros
+    stay zero, no cell changes its sign and fixed cells are not touched. For
+    example, the seed [[4, -1, 3], [1, -5, -2]] with row totals [13.75, -8.5]
+    and column totals [8.5, -5.25, 2] needs 28 sweeps at the default tolerance
+    and gives [[8, -0.25, 6], [0.5, -5, -4]]: the seed with the row factors (4,
+    1) and the column factors (0.5, 1, 0.5) applied, positive cells multiplied
+    and negative cells divided by them.
+
     Let p_ij = max(a_ij, 0) and n_ij = max(-a_ij, 0) be the positive and
     negative parts of the free cells of the seed, and let the row and column
     targets be net of the fixed cells. GRAS returns x_ij = r_i s_j p_ij - n_ij
@@ -364,6 +375,25 @@ def gras(seed, b_row, b_col, tolerance=1e-10, iterations=1000, *,
     ``row_error`` and ``col_error`` against the precision needed in your
     units. Looser values such as 1e-6 need fewer sweeps; values below
     about 1e-14 may be unattainable in double precision.
+
+    Limitations: a balanced table meets its totals but is not thereby a better
+    estimate of the true table; only fixed cells and an exact zero diagonal are
+    imposed during balancing, while other bounds are checked on the result; a
+    total that needs a cell that is zero in the seed cannot be met; small
+    totals of large cells are met only to the precision of the cells; and
+    nearly decomposable tables can need many thousands of sweeps.
+
+    References
+    ----------
+    .. [1] Temurshoev, U., Miller, R. E., & Bouwmeester, M. C. (2013). A
+       note on the GRAS method. Economic Systems Research, 25(3), 361-367.
+    .. [2] Junius, T., & Oosterhaven, J. (2003). The solution of updating
+       or regionalizing a matrix with both positive and negative entries.
+       Economic Systems Research, 15(1), 87-96.
+    .. [3] Deming, W. E., & Stephan, F. F. (1940). On a least squares
+       adjustment of a sampled frequency table when the expected marginal
+       totals are known. The Annals of Mathematical Statistics, 11(4),
+       427-444.
 
     Examples
     --------
