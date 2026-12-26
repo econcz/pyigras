@@ -1,6 +1,6 @@
 """Corrections of version 2.0.2, and rules that ``cases.csv`` does not reach.
 
-``cases2.csv`` is shared by all ports: inputs and results of 26 calls made
+``cases2.csv`` is shared by all ports: inputs and results of 61 calls made
 with the R package, one value per line (k: earlier table, i: row,
 j: column).
 """
@@ -61,7 +61,7 @@ class Corrections(unittest.TestCase):
                                  tol*max(abs(b[k]).max(), 1e-3), name)
 
     def test_more_saved_cases(self):
-        self.assertEqual(len(self.saved), 26)
+        self.assertEqual(len(self.saved), 61)
         for case, (args, out) in self.saved.items():
             with self.subTest(case=case), warnings.catch_warnings():
                 # The first stage warns if the lines of a table differ by many
@@ -146,7 +146,20 @@ class Corrections(unittest.TestCase):
                 np.testing.assert_array_equal(run(**same).x, f.x)
         for s in (1e-100, 1e100):
             self.assertTrue(np.isfinite(run(se_row=s).se).all())
+        # With update the known cells of data stay as they are in ival.
+        known = x.copy()
+        known[1, 2] = np.nan
+        part = dict(ival=known, a_row=x.sum(1), a_col=x.sum(0))
+        whole, kept = run(**part), run(**part, update=True)
+        np.testing.assert_array_equal(kept.x, whole.x)
+        np.testing.assert_array_equal(whole.data, whole.x)
+        known[1, 2] = whole.x[1, 2]
+        np.testing.assert_array_equal(kept.data, known)
         sums = dict(a_row=x.sum(1).reshape(2, 2), a_col=x.sum(0))
+        no_row, no_col, no_cell = x.copy(), x.copy(), x.copy()
+        no_row[2] = no_col[:, 1] = no_cell[1, 3] = 0
+        low, high = np.full((16, 2), np.nan), np.full((16, 2), np.nan)
+        low[7, 0], high[7, 1] = 1, -1
         for text, change in (
                 # In a matrix with several rows and columns the order of the
                 # cells would decide.
@@ -178,7 +191,25 @@ class Corrections(unittest.TestCase):
                 ("se_row must be 0 or between 1e-100 and 1e+100",
                  dict(se_row=1e-101)),
                 ("se_row must be 0 or between 1e-100 and 1e+100",
-                 dict(se_row=1e101))):
+                 dict(se_row=1e101)),
+                # The messages name the row or the column.
+                ("row 3 has no free cell but a nonzero exact total",
+                 dict(ival=no_row, history=[no_row], se_row=[1, 1, 0, 1])),
+                ("column 2 has no free cell but a nonzero exact total",
+                 dict(ival=no_col, history=[no_col], se_col=[1, 0, 1, 1])),
+                ("row 3 cannot reach the total",
+                 dict(b_row=r + (r[2] + 1)*np.array([0, 0, -1, 1]),
+                      se_row=[1, 1, 0, 1])),
+                ("column 2 cannot reach the total",
+                 dict(b_col=c + (c[1] + 1)*np.array([0, -1, 1, 0]),
+                      se_row=0, se_col=[1, 0, 1, 1])),
+                ("bounds contradict the sign of a cell",
+                 dict(ival=no_cell, history=[no_cell], bounds=low)),
+                ("bounds contradict the sign of a cell",
+                 dict(ival=no_cell, history=[no_cell], bounds=high)),
+                ("need at least one earlier table",
+                 dict(history=None, b_sub=[30], se_sub=1,
+                      sub=[[1]*2 + [0]*14]))):
             with self.subTest(text=text, change=list(change)):
                 with self.assertRaisesRegex(IGRASInputError, re.escape(text)):
                     run(**change)
