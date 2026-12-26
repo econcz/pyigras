@@ -1,6 +1,6 @@
 """Version 2.0: older totals, uncertain totals, subtotals, standard errors.
 
-``cases.csv`` is shared by all ports: inputs and results of 25 calls made
+``cases.csv`` is shared by all ports: inputs and results of 27 calls made
 with the R package, one value per line (k: earlier table, i: row,
 j: column).
 """
@@ -68,7 +68,7 @@ class Reconcile(unittest.TestCase):
                                  tol*max(abs(b[k]).max(), 1e-3), name)
 
     def test_saved_cases(self):
-        self.assertEqual(len(self.saved), 25)
+        self.assertEqual(len(self.saved), 27)
         for case, (args, out) in self.saved.items():
             with self.subTest(case=case):
                 f = igras(**args)
@@ -191,26 +191,30 @@ class Reconcile(unittest.TestCase):
                     self.assertTrue((now[1] <= last[1] + 1e-9).all())
                 last = now
 
-    def test_huber_weights_have_one_solution(self):
-        rng, B = np.random.default_rng(5), _Sums(5, 4)
-        z = rng.exponential(size=20)
-        total = _totals(z, B.of(z), np.full(9, .05), np.array([.01, .02]), .1,
-                        "error", 1e-10, B)
-        cov = _covariance(z, total, B)
-        parts = cov.update(.1*z), cov.totals
-        L = (rng.random((4, 20)) < .4)*1.0
-        b = L @ z*[1, 1.6, .5, 1.02]
-        s = .05*b
-
-        def fit(start=None):
-            return _subtotals(z, parts, L, b, s, 1e-4*z, np.full(20, np.inf),
-                              "huber", start)
-
-        x, _, s1, _, _ = fit()
-        self.assertTrue((s1 > s**2).any())
-        self.near(s**2/s1, np.minimum(1, 1.345*s/abs(b - L @ x)), 1e-5)
-        for _ in range(5):
-            self.near(fit(s**2*np.exp(rng.uniform(0, 4, 4)))[0], x, 1e-5)
+    def test_huber_weights_solve_their_problem(self):
+        # A subtotal in the distance r from the table pulls with the force
+        # r/s**2, but at most 1.345/s. The table must follow from these
+        # forces, also if precise subtotals contradict each other.
+        B, inf = _Sums(5, 4), np.full(20, np.inf)
+        for k in range(40):
+            rng = np.random.default_rng(k)
+            z = rng.exponential(size=20)
+            total = _totals(z, B.of(z), np.full(9, .05), np.array([.01, .02]),
+                            .1, "error", 1e-10, B)
+            cov = _covariance(z, total, B)
+            parts = cov.update(.1*z), cov.totals
+            L = (rng.random((8, 20)) < .4)*1.0
+            size = L @ z
+            b = size*rng.choice([.5, 1, 1.02, 1.6], 8)
+            s = 10**-rng.uniform(1, 3, 8)*size
+            x, _, s1, rounds, _ = _subtotals(z, parts, L, b, s, -inf, inf,
+                                             "huber")
+            r = (b - L @ x)/s
+            pull = L.T @ (np.clip(r, -1.345, 1.345)/s)
+            moved = sum(p.times(pull[:, None]) for p in parts)[:, 0]
+            self.near(x, z + moved, 1e-7)
+            self.near(s**2/s1, 1.345/np.maximum(abs(r), 1.345), 1e-7)
+            self.assertTrue(rounds > 1 or (abs(r) < 1.346).all())
 
     def test_limits_give_the_nearest_point(self):
         rng = np.random.default_rng(6)

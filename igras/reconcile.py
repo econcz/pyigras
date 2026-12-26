@@ -453,9 +453,9 @@ def _totals(z, b, s, tau2, phi, conflict, tol, B):
     if factor > 3.84:
         out["factor"], out["S"] = float(factor), factor*s**2
         notes.append(
-            f"the grand totals differ by {np.sqrt(factor):.3g} of its "
-            "standard errors: all stated standard errors of the totals were "
-            f"multiplied by {np.sqrt(factor):.3g}")
+            f"the grand totals differ by {np.sqrt(factor):.3g} standard "
+            "errors of their difference: all stated standard errors of the "
+            f"totals were multiplied by {np.sqrt(factor):.3g}")
     S = out["S"]
     # The remaining gap of a part is spread in proportion to the variances.
     v = (N**2*S[:, None]).sum(0)
@@ -645,17 +645,15 @@ def _limited(x, lo, hi, tol, column, least):
     raise IGRASInputError(none)
 
 
-def _subtotals(y, parts, L, b, s, lo, hi, reports, start=None):
+def _subtotals(y, parts, L, b, s, lo, hi, reports):
     """Move the balanced table y to the subtotals b and into its limits.
 
     L: cells of the subtotals, s: their standard errors, parts: sources of
-    error. start: first variances of the subtotals; the result does not
-    depend on it. The last item returned is what exact information
-    determines.
+    error. Returns the table, the gain of the subtotals, their variances, the
+    number of rounds and what exact information determines.
     """
     w = abs(y)
     tol = 1e-10*np.maximum(w, 1e-4*w.max())
-    gap = b - L @ y
     parts = _sources(parts, L)
 
     def total(name):
@@ -664,7 +662,7 @@ def _subtotals(y, parts, L, b, s, lo, hi, reports, start=None):
     # Exact information determines the cells and subtotals without variance:
     # they cannot move and cannot move the table.
     cell, group, G, VL = (total(n) for n in ("cell", "group", "G", "V"))
-    use = np.flatnonzero(group > 0)
+    use = group > 0
     VL[cell == 0] = 0
     cache = {}
 
@@ -681,18 +679,23 @@ def _subtotals(y, parts, L, b, s, lo, hi, reports, start=None):
     def missed(x):
         return np.flatnonzero(~own & (abs(b - L @ x) > 1e-6*size))
 
-    def solution(s1):
+    def solution(s1, far):
+        # Table for subtotals with the variances s1. Those that are far pull
+        # it up (far 1) or down (-1) with the constant force 1.345/s instead.
+        near = np.flatnonzero(use & (far == 0))
+        pull = np.flatnonzero(use & (far != 0))
         K = np.zeros((y.size, b.size))
-        if use.size:
+        if near.size:
             # Not _pinv: this product keeps its digits if some subtotals
             # almost determine each other.
-            V = _root(G[np.ix_(use, use)] + np.diag(s1[use]), 1e-12)
-            K[:, use] = (VL[:, use] @ V) @ V.T
-        x = y + K @ gap
-        wrong = missed(x)
-        if wrong.size:
+            V = _root(G[np.ix_(near, near)] + np.diag(s1[near]), 1e-12)
+            K[:, near] = (VL[:, near] @ V) @ V.T
+        x = y + VL[:, pull] @ (far[pull]*1.345/s[pull])
+        x = x + K @ (b - L @ x)
+        lost = missed(x)
+        if lost.size:
             raise IGRASInputError(
-                f"exact subtotal {wrong[0] + 1} contradicts the totals or the "
+                f"exact subtotal {lost[0] + 1} contradicts the totals or the "
                 "other exact subtotals")
         if np.any((x < lo - tol) | (x > hi + tol)):
             x, _ = _limited(x, lo, hi, tol, lambda p: column(p) - K @ VL[p],
@@ -702,18 +705,44 @@ def _subtotals(y, parts, L, b, s, lo, hi, reports, start=None):
                                       "subtotals and bounds")
         return np.minimum(np.maximum(x, lo), hi), K
 
-    s1 = s**2 if start is None else start
-    for k in range(1, 301):
-        x, K = solution(s1)
-        if reports == "gls" or not own.any():
-            break
-        s2 = np.maximum(s**2, s*abs(b - L @ x)/1.345)
-        if (abs(s2 - s1)[own]/s[own]**2).max() <= 1e-6:
-            break
-        if k == 300:
-            raise RuntimeError("the weights of the subtotals did not settle")
-        s1 = np.sqrt(s1*s2) if k > 60 else s2
-    return x, K, s1, k, (cell == 0, total("line") == 0, group == 0)
+    none = np.zeros(b.size)
+    s1, rounds = s**2, 1
+    x, K = solution(s1, none)
+    if reports == "huber" and own.any():
+        # A subtotal further than 1.345 standard errors from the table is far.
+        # The right ones are found by exchange: all wrong ones at once as long
+        # as their number falls (with three more tries), otherwise only the
+        # last one, which always ends. At the edge a subtotal counts as far
+        # first.
+        edge = 1.345*s
+        enter = edge*(1 - 1e-9)
+        far, fewest, tries = none.copy(), np.inf, 0
+        while True:
+            r = b - L @ x
+            wrong = np.flatnonzero(np.where(
+                far == 0, own & (abs(r) > enter), far*r < edge*(1 - 1e-9)))
+            if not wrong.size:
+                break
+            if rounds == 1000:
+                raise RuntimeError("the weights of the subtotals did not "
+                                   "settle")
+            if wrong.size < fewest:
+                fewest, tries = wrong.size, 3
+            elif tries > 0:
+                tries -= 1
+            else:
+                wrong = wrong[-1:]
+            back = wrong[far[wrong] != 0]
+            far[wrong] = np.sign(r[wrong])
+            far[back] = 0
+            enter[back] = edge[back]*(1 + 1e-9)
+            x, K = solution(s1, far)
+            rounds += 1
+        if far.any():
+            # Their variances give the same table and the standard errors.
+            s1 = np.maximum(s1, s*abs(r)/1.345)
+            x, K = solution(s1, none)
+    return x, K, s1, rounds, (cell == 0, total("line") == 0, ~use)
 
 
 def _cell_limits(y, lo, hi):
