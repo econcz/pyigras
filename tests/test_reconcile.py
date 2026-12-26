@@ -1,6 +1,6 @@
 """Version 2.0: older totals, uncertain totals, subtotals, standard errors.
 
-``cases.csv`` is shared by all ports: inputs and results of 19 calls made
+``cases.csv`` is shared by all ports: inputs and results of 25 calls made
 with the R package, one value per line (k: earlier table, i: row,
 j: column).
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from igras import IGRASInputError, Reconciliation, igras
-from igras.reconcile import (_Covariance, _limited, _standard_errors,
+from igras.reconcile import (_covariance, _limited, _standard_errors,
                              _subtotals, _Sums, _totals, _update)
 
 FLAGS = {"gls": {"reports": "gls"}, "rescale": {"conflict": "rescale"},
@@ -68,7 +68,7 @@ class Reconcile(unittest.TestCase):
                                  tol*max(abs(b[k]).max(), 1e-3), name)
 
     def test_saved_cases(self):
-        self.assertEqual(len(self.saved), 19)
+        self.assertEqual(len(self.saved), 25)
         for case, (args, out) in self.saved.items():
             with self.subTest(case=case):
                 f = igras(**args)
@@ -77,6 +77,7 @@ class Reconcile(unittest.TestCase):
                     self.assertIsNone(f.se)
                 else:
                     self.assertIsInstance(f.reconcile, Reconciliation)
+                    np.testing.assert_array_equal(f.x == 0, out["x"] == 0)
                 for name, v in out.items():
                     if name in ("x", "se", "lower", "upper"):
                         self.near(getattr(f, name), v, name=name)
@@ -111,6 +112,38 @@ class Reconcile(unittest.TestCase):
         self.near(f.x.sum(1), a["b_row"], 1e-10)
         np.testing.assert_array_equal(f.reconcile.rows["se"], 0)
 
+    def test_small_errors_beside_large_cells(self):
+        # Totals and subtotals known up to rounding, cells in the millions
+        a = self.saved["rounded_totals"][0]
+        q = igras(**a).reconcile
+        for part in (q.rows, q.cols, q.subtotals):
+            self.assertTrue(((part["se"] > .2) & (part["se"] < .3)).all())
+        # With exact totals the first two subtotals determine each other.
+        q = igras(**{**a, "se_row": None, "se_col": None}).reconcile
+        np.testing.assert_array_equal(q.rows["se"], 0)
+        np.testing.assert_array_equal(q.cols["se"], 0)
+        self.near(q.subtotals["se"], .29/np.sqrt([2, 2, 1]), 1e-5)
+
+    def test_earlier_tables_without_error(self):
+        q = igras(**self.saved["exact_history"][0]).reconcile
+        self.assertEqual((q.a, q.b), (0, 0))
+        self.assertIn("phi was set to its lower limit", " ".join(q.notes))
+
+    def test_contradictions_of_exact_information(self):
+        a = self.saved["exact_subtotals"][0]
+        sub, b_sub = a["sub"].copy(), a["b_sub"].copy()
+        sub[1], b_sub[1] = np.arange(20) >= 15, 1.1*a["b_row"][3]
+        with self.assertRaisesRegex(
+                IGRASInputError, "exact subtotal 2 contradicts the totals or "
+                                 "the other exact subtotals"):
+            igras(**{**a, "sub": sub, "b_sub": b_sub})
+        with self.assertRaisesRegex(
+                IGRASInputError, "no table meets the exact totals, exact "
+                                 "subtotals and bounds"):
+            igras([10, 20, 30], [61], [[9], [21], [29]], se_col=1,
+                  history=[[[8], [20], [30]]],
+                  bounds=[(None, 5), (None, None), (None, None)])
+
     def test_order_and_units(self):
         a = self.saved["gross_error_huber"][0]
         f, p, q = igras(**a), [2, 0, 3, 1], [4, 1, 0, 3, 2]
@@ -141,17 +174,18 @@ class Reconcile(unittest.TestCase):
                             "error", 1e-10, B)
             t = total["estimate"]
             y = _update(z.reshape(5, 4), t[:5], t[5:], 1e-12, 20000).ravel()
-            cov, om = _Covariance(abs(y), total, B), .1*abs(y)
+            cov = _covariance(abs(y), total, B)
+            parts = cov.update(.1*abs(y)), cov.totals
             L = (rng.random((3, 20)) < .3)*1.0
             L[:, 0] = 1
             last = None
             for m in range(4):
                 M = L[:m]
-                _, _, K, s1, _ = _subtotals(
-                    y, om, lambda v: cov.times(om, v), M,
-                    M @ y + rng.normal(0, .1, m), np.full(m, .1),
-                    np.full(20, -np.inf), np.full(20, np.inf), "gls")
-                now = _standard_errors(om, cov, None, M, K, s1, total["S"], B)
+                _, K, s1, _, exact = _subtotals(
+                    y, parts, M, M @ y + rng.normal(0, .1, m),
+                    np.full(m, .1), np.full(20, -np.inf),
+                    np.full(20, np.inf), "gls")
+                now = _standard_errors(parts, M, K, s1, B, exact)
                 if last is not None:
                     self.assertTrue((now[0] <= last[0] + 1e-9).all())
                     self.assertTrue((now[1] <= last[1] + 1e-9).all())
@@ -162,16 +196,17 @@ class Reconcile(unittest.TestCase):
         z = rng.exponential(size=20)
         total = _totals(z, B.of(z), np.full(9, .05), np.array([.01, .02]), .1,
                         "error", 1e-10, B)
-        cov, om = _Covariance(z, total, B), .1*z
+        cov = _covariance(z, total, B)
+        parts = cov.update(.1*z), cov.totals
         L = (rng.random((4, 20)) < .4)*1.0
         b = L @ z*[1, 1.6, .5, 1.02]
         s = .05*b
 
         def fit(start=None):
-            return _subtotals(z, om, lambda v: cov.times(om, v), L, b, s,
-                              1e-4*z, np.full(20, np.inf), "huber", start)
+            return _subtotals(z, parts, L, b, s, 1e-4*z, np.full(20, np.inf),
+                              "huber", start)
 
-        x, _, _, s1, _ = fit()
+        x, _, s1, _, _ = fit()
         self.assertTrue((s1 > s**2).any())
         self.near(s**2/s1, np.minimum(1, 1.345*s/abs(b - L @ x)), 1e-5)
         for _ in range(5):
@@ -184,7 +219,7 @@ class Reconcile(unittest.TestCase):
             A = rng.normal(size=(8, 8))
             V, x0 = A.T @ A, rng.normal(size=8)
             x, held = _limited(x0, lo, hi, np.full(8, 1e-12),
-                               lambda p: V[:, p])
+                               lambda p: V[:, p], 1e-10*np.diag(V))
             self.assertTrue(((x >= lo - 1e-9) & (x <= hi + 1e-9)).all())
             # x = x0 + V nu: nu > 0 at lower, < 0 at upper limits, else 0
             nu = np.linalg.solve(V, x - x0)
@@ -195,7 +230,8 @@ class Reconcile(unittest.TestCase):
         V = np.array([[1., -1], [-1, 1]])
         with self.assertRaisesRegex(IGRASInputError, "no table meets"):
             _limited(np.zeros(2), np.ones(2), np.full(2, 2.),
-                     np.full(2, 1e-12), lambda p: V[:, p])
+                     np.full(2, 1e-12), lambda p: V[:, p],
+                     np.full(2, 1e-10))
 
     def test_wrong_inputs(self):
         a = self.saved["gross_error_huber"][0]
