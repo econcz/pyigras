@@ -900,15 +900,17 @@ def _interval(x, se, level):
 def _denoised(x, prior):
     """The first-stage fit without rounding noise.
 
-    A cell of at most 1e-12 of the largest one is zero, unless its known
-    value (prior) is itself that small.
+    A cell of at most 1e-12 of the largest one gets its known value (prior),
+    if the fit has not changed it, and is zero otherwise.
     """
     x = x.copy()
     none = 1e-12*abs(x).max()
     noise = abs(x) <= none
-    if prior is not None:
-        noise &= np.isnan(prior) | (prior == 0) | (abs(prior) > none)
+    if prior is None:
+        prior = np.zeros(x.shape)
+    known = noise & (abs(x - prior) <= none)
     x[noise] = 0
+    x[known] = prior[known]
     return x
 
 

@@ -1,6 +1,6 @@
 """Corrections of version 2.0.2, and rules that ``cases.csv`` does not reach.
 
-``cases2.csv`` is shared by all ports: inputs and results of 61 calls made
+``cases2.csv`` is shared by all ports: inputs and results of 67 calls made
 with the R package, one value per line (k: earlier table, i: row,
 j: column).
 """
@@ -61,7 +61,7 @@ class Corrections(unittest.TestCase):
                                  tol*max(abs(b[k]).max(), 1e-3), name)
 
     def test_more_saved_cases(self):
-        self.assertEqual(len(self.saved), 61)
+        self.assertEqual(len(self.saved), 67)
         for case, (args, out) in self.saved.items():
             with self.subTest(case=case), warnings.catch_warnings():
                 # The first stage warns if the lines of a table differ by many
@@ -210,6 +210,98 @@ class Corrections(unittest.TestCase):
                 ("need at least one earlier table",
                  dict(history=None, b_sub=[30], se_sub=1,
                       sub=[[1]*2 + [0]*14]))):
+            with self.subTest(text=text, change=list(change)):
+                with self.assertRaisesRegex(IGRASInputError, re.escape(text)):
+                    run(**change)
+
+    def test_rules_of_the_manual(self):
+        # Rules that no saved call reaches.
+        x = np.array([[10, 15, 12, 9], [20, 25, 22, 19], [30, 35, 32, 29],
+                      [40, 5, 42, 39.0]])
+        by = np.array([[.9], [1], [1.1], [1]])
+        r, c, nan = 1.1*x.sum(1), 1.1*x.sum(0), np.nan
+        args = dict(b_row=r, b_col=c, ival=x, se_row=1, se_col=1,
+                    history=[x*by])
+
+        def run(**change):
+            return igras(**{**args, **change})
+
+        def limits(*cells):
+            # bounds of single cells, which are numbered row by row
+            b = np.full((16, 2), nan)
+            for k, low, high in cells:
+                b[k] = low, high
+            return b
+
+        # A bound of zero on the wrong side of a cell leaves no room for it.
+        y = x.copy()
+        y[1, 3] = -19
+        signs = dict(b_row=1.1*y.sum(1), b_col=1.1*y.sum(0), ival=y,
+                     history=[y*by])
+        right = limits((0, 0, nan), (7, nan, 0))
+        np.testing.assert_allclose(run(**signs, bounds=right).x,
+                                   run(**signs).x, 1e-12)
+        # Without an earlier table the size of the update errors is unknown: a
+        # subtotal or a bound that changes cells needs exact numbers.
+        sure = dict(history=None, se_row=0, se_col=0, b_sub=[30],
+                    sub=[[1]*2 + [0]*14])
+        half = dict(history=None, se_row=.5, se_col=.5)
+        self.assertAlmostEqual(run(**sure).x[0, :2].sum(), 30)
+        f = run(**half, bounds=limits((0, nan, 90)))
+        self.assertEqual(f.reconcile.held, 0)
+        # A complete row or column must have its older total.
+        part = x.copy()
+        part[np.ix_([0, 2], [0, 1])] = nan
+        f = run(ival=part, a_row=x.sum(1), a_col=x.sum(0))
+        self.assertTrue(np.isfinite(f.x).all())
+        # The units of a table do not matter, also if the totals are rescaled.
+        for old in ([x*by], []):
+            one, two = (
+                run(b_row=k*r, b_col=1.02*k*c, ival=k*x, se_row=0, se_col=0,
+                    history=[k*h for h in old], conflict="rescale").x/k
+                for k in (1, 1e-3))
+            np.testing.assert_allclose(two, one, 1e-12)
+        # The balancing step ends at 1e-10, after at most 1000 sweeps, if
+        # nothing else is said.
+        turned = dict(b_row=x.sum(0), b_col=x.sum(1))
+        f = run(**turned)
+        g = run(**turned, gras_tolerance=1e-10, gras_iterations=1000)
+        np.testing.assert_array_equal(g.x, f.x)
+        g = run(**turned, gras_tolerance=1e-6)
+        self.assertFalse(np.array_equal(g.x, f.x))
+        # The notes count the updates and the cells at a limit.
+        for text, change in (
+                ("rest on 1 earlier update instead of 3", {}),
+                ("rest on 2 earlier updates instead of 3",
+                 dict(history=[1.02*x*by, x*by])),
+                ("1 cell is at a limit", dict(bounds=limits((0, nan, 9)))),
+                ("2 cells are at a limit",
+                 dict(bounds=limits((0, nan, 9), (10, nan, 31))))):
+            with self.subTest(text=text):
+                self.assertIn(text, " ".join(run(**change).reconcile.notes))
+        only = [1, 1, 0, 1]
+        y = x*np.array([[1], [1], [-1], [1]])
+        gap = .5 - 1.1*y[2].sum()
+        for text, change in (
+                ("bounds contradict the sign of a cell",
+                 dict(signs, bounds=limits((7, 0, nan)))),
+                ("bounds contradict the sign of a cell",
+                 dict(signs, bounds=limits((0, nan, 0)))),
+                ("need at least one earlier table", dict(sure, se_sub=.5)),
+                ("need at least one earlier table", dict(sure, **half)),
+                ("need at least one earlier table",
+                 dict(half, bounds=limits((0, nan, 9)))),
+                ("a_row and a_col disagree with the known cells of ival",
+                 dict(ival=part, a_row=x.sum(1) + [0, 5, 0, 0],
+                      a_col=x.sum(0) + [0, 0, 5, 0])),
+                # Cells of one sign cannot add up to zero or to a total of the
+                # other sign.
+                ("row 3 cannot reach the total 0 with",
+                 dict(b_row=r + r[2]*np.array([0, 0, -1, 1]), se_row=only)),
+                ("row 3 cannot reach the total 0.5 with",
+                 dict(b_row=1.1*y.sum(1) + [0, 0, gap, 0],
+                      b_col=1.1*y.sum(0) + gap/4, ival=y, history=[y*by],
+                      se_row=only))):
             with self.subTest(text=text, change=list(change)):
                 with self.assertRaisesRegex(IGRASInputError, re.escape(text)):
                     run(**change)
