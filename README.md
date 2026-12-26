@@ -15,7 +15,7 @@ The same estimator is available in R ([rigras](https://github.com/econcz/rigras)
 - [Installation](#installation)
 - [Quick Start](#quick-start)
 - [How iGRAS Works](#how-igras-works): [In Plain Terms](#in-plain-terms), [A Worked Example](#a-worked-example), [The Two Stages](#the-two-stages), [Formal Statement](#formal-statement), [Stopping and Precision](#stopping-and-precision), [Zeros, Signs, Fixed Cells and Bounds](#zeros-signs-fixed-cells-and-bounds), [Rounding Safeguards](#rounding-safeguards), [Pure GRAS](#pure-gras), [Fitted Table and Completed Data](#fitted-table-and-completed-data-update), [Relation to RAS and IPF](#relation-to-ras-and-iterative-proportional-fitting), [Applications](#applications)
-- [Uncertain Totals, Subtotals and Standard Errors](#uncertain-totals-subtotals-and-standard-errors): [In Plain Terms](#what-is-new-in-plain-terms), [The Four Steps](#the-four-steps), [Standard Errors and Intervals](#standard-errors-and-intervals), [Which Setting to Use](#which-setting-to-use), [Relation to Other Methods](#relation-to-other-methods)
+- [Uncertain Totals, Subtotals and Standard Errors](#uncertain-totals-subtotals-and-standard-errors): [In Plain Terms](#what-is-new-in-plain-terms), [The Four Steps](#the-four-steps), [Standard Errors and Intervals](#standard-errors-and-intervals), [Which Setting to Use](#which-setting-to-use), [Monte Carlo Comparison](#monte-carlo-comparison), [Relation to Other Methods](#relation-to-other-methods)
 - [Examples](#examples):
   [1. Pure GRAS](#1-pure-gras-rebalancing-a-complete-table),
   [2. Fixed Cells, Zero Diagonal and Bounds](#2-fixed-cells-an-exact-zero-diagonal-and-bounds),
@@ -275,6 +275,75 @@ This section describes the additions of version 2.0. They start only if one of t
 | There are no earlier tables | Totals with standard errors are still reconciled, but there are no standard errors of the results. Subtotals with standard errors need at least one earlier table; without it they are an error. |
 | Cells of the older table are missing | Give its own totals (`a_row`, `a_col`) and `history`. The missing cells are then completed by least squares, and their error is part of the standard errors. Otherwise TMPinvi fills them in as in version 1.0, without standard errors. |
 | The totals are exact, agree, and nothing else is known | Leave the new arguments out: this is version 1.0. With a complete older table, `history` alone adds standard errors to the result of pure GRAS. |
+
+### Monte Carlo Comparison
+
+How far are the estimated tables from the true ones if iGRAS 2.0, iGRAS 1.0 and other methods get the same information? The following simulation is a test for users, not a proof: its tables are simulated, and the results need not hold for a given real table. The design, the cases and the rule for ties were fixed before the final run; the number of draws was fixed during it, before any mean or difference was looked at.
+
+- **Tables.** Every draw has five tables that follow each other in time: three earlier ones, the older one, in which 10% or 30% of the cells are missing, and the new one, which is to be estimated. They have 12 × 12 or 30 × 12 cells. About 15% of the cells are zero, and in half of the draws about 15% of the others are negative. Rows and columns grow by 5% on average, with differences between them that range from none to large. The cells change at random: in half of the draws with a variance proportional to the cell, as iGRAS assumes in steps 2 and 4, in the other half with heavier tails.
+- **Reported figures.** The totals of the new table and the sums of 25% or 60% of its blocks of 3 × 3 cells (the subtotals) are reported with random errors. The stated standard errors of the totals are 0.2% or 2% (small errors) or 1% or 10% (large errors) of the sum of the absolute values of the cells, those of the subtotals 5%.
+- **Cases.** (1) The errors are as stated and small; (2) they are as stated and large; (3) the errors of all totals are 3 times larger than stated; (4) one total is 50% too high; (5) the errors of the subtotals are 3 times larger than stated; (6) 30% of the subtotals are wrong by 50%; (7) the totals are exact. Cases 3 to 6 are the mean of small and large errors.
+- **Measure.** WAPE, the sum of the absolute errors of all cells in percent of the sum of the absolute true values. Lower is better.
+- **Other methods.** GLS balancing (Stone, Champernowne and Meade, 1942; Byron, 1978; van der Ploeg, 1984); entropy with errors in the totals and three support points (Golan, Judge and Robinson, 1994; Robinson, Cattaneo and El-Said, 2001), applied to the cells instead of the column coefficients; entropy with a quadratic cost of the errors and a weight learned from the last update, which is a variant made for this comparison and not a published method; generalized cross-entropy (Fernandez-Vazquez, 2026); KRAS (Lenzen, Gallego and Wood, 2009); MKRAS (de la Torre Cuevas, Pereira López and López Iglesias, 2024); MR-GRAS (Temursho, Oosterhaven and Cardenete, 2021).
+- **Information.** Every method gets the same figures, as far as it can use them. iGRAS 1.0, generalized cross-entropy and MKRAS do not use subtotals, and MR-GRAS takes them as exact; these four methods need totals with equal sums and get them rescaled to their mean. iGRAS 1.0 is used in one call: it fills in the missing cells itself, from the new totals, because it has no argument for the totals of the older table; the signs of these cells are taken from the last earlier table. Its use in two calls, first to complete the older table to its own totals and then to update it by pure GRAS, is not in the tables. The papers of the other methods do not say how to fill in missing cells, so these methods start from the older table completed by step 1 of iGRAS 2.0. GLS balancing and entropy with a learned weight also get the φ of step 2. Choices that were open for another method were made by a pilot in its favor. iGRAS runs with its defaults, with two exceptions: GRAS may use up to 20,000 sweeps, and the first stage of iGRAS 1.0 uses the solver CLARABEL, which gives the same tables as the default solver in much less time.
+
+**Table 1. Mean WAPE in percent (lower is better)**
+
+| Case | iGRAS 2.0, huber | iGRAS 2.0, gls | iGRAS 1.0 | GLS balancing | Entropy, three points | Entropy, learned weight | Generalized cross-entropy | KRAS | MKRAS | MR-GRAS |
+|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1. Errors as stated, small | 8.63 | **8.60** | 32.58 | 9.37 | 9.90 | 9.22 | 11.06 | 9.84 | 9.03 | 9.48 |
+| 2. Errors as stated, large | 9.96 | **9.95** | 34.80 | 11.82 | 13.34 | 11.77 | 14.69 | 13.78 | 12.20 | 12.62 |
+| 3. All totals 3 times worse than stated | 11.18 | **11.10** | 39.97 | 11.72 | 18.88 | 11.61 | 20.52 | 19.72 | 17.38 | 17.91 |
+| 4. One total 50% too high | 10.97 | **10.94** | 36.60 | 12.35 | 15.41 | 12.27 | 16.04 | 15.69 | 13.32 | 13.80 |
+| 5. Subtotals 3 times worse than stated | 10.00 | 10.29 | 33.69 | 11.23 | 17.06 | 11.13 | 12.88 | 17.08 | 10.61 | 12.28 |
+| 6. 30% of subtotals wrong by 50% | 10.50 | 12.86 | 33.69 | 13.13 | 23.73 | 13.02 | 12.88 | 23.87 | 10.61 | 15.08 |
+| 7. Exact totals | 8.45 | **8.42** | 32.48 | 8.65 | 9.67 | **8.43** | 10.81 | 9.56 | 8.82 | 9.28 |
+| Draws solved, % (lowest of the cases) | 100 | 100 | 100 | 100 | 100 | 100 | 100 | 99.9 | 100 | 99.7 |
+| Cells with a wrong sign, per table | 0 | 0 | 14.27 | 0.16 | 0 | 0 | 0.04 | 0 | 0 | 0 |
+| Seconds per table, 12 × 12 | 0.047 | 0.048 | 0.078 | 0.00021 | 0.00084 | 0.00062 | 0.00061 | 0.0026 | 0.00056 | 0.0064 |
+| Seconds per table, 30 × 12 | 0.092 | 0.090 | 0.82 | 0.00052 | 0.0022 | 0.0016 | 0.0014 | 0.0027 | 0.00059 | 0.010 |
+
+*Note.* Mean WAPE over the draws that all methods solved; lower is better. `=` marks a tie (the difference from iGRAS 2.0 with `reports="huber"` is within 2 Monte Carlo standard errors), **bold type** a method that is more accurate than iGRAS 2.0 with `reports="huber"`. Wrong signs are counted in the tables with negative cells. Seconds: median on one core (Apple M5 Max); for iGRAS 2.0 they include the completion of the older table and the learning from the earlier ones, for the methods below iGRAS 1.0 they do not. Design: a new table is estimated from an older table with missing cells, three earlier tables, and totals and subtotals with errors; 10,240 draws, seed 62000000, December 26, 2026, rigras 2.0.0 on R 4.5.3. Results on simulated tables need not hold for a given real table.
+
+**Table 2. Difference in WAPE from iGRAS 2.0, huber (standard error)**
+
+| Case | iGRAS 2.0, gls | iGRAS 1.0 | GLS balancing | Entropy, three points | Entropy, learned weight | Generalized cross-entropy | KRAS | MKRAS | MR-GRAS |
+|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1. Errors as stated, small | −0.030 (0.001) | 23.96 (0.11) | 0.74 (0.01) | 1.27 (0.02) | 0.59 (0.01) | 2.43 (0.02) | 1.21 (0.02) | 0.394 (0.005) | 0.85 (0.01) |
+| 2. Errors as stated, large | −0.019 (0.001) | 24.84 (0.11) | 1.86 (0.02) | 3.37 (0.03) | 1.81 (0.02) | 4.73 (0.03) | 3.82 (0.04) | 2.23 (0.02) | 2.65 (0.02) |
+| 3. All totals 3 times worse than stated | −0.082 (0.002) | 28.80 (0.12) | 0.54 (0.02) | 7.70 (0.05) | 0.43 (0.02) | 9.35 (0.05) | 8.54 (0.06) | 6.21 (0.04) | 6.73 (0.04) |
+| 4. One total 50% too high | −0.026 (0.003) | 25.64 (0.12) | 1.38 (0.02) | 4.44 (0.05) | 1.31 (0.02) | 5.07 (0.04) | 4.72 (0.06) | 2.35 (0.03) | 2.83 (0.03) |
+| 5. Subtotals 3 times worse than stated | 0.286 (0.005) | 23.70 (0.11) | 1.24 (0.02) | 7.07 (0.06) | 1.14 (0.02) | 2.88 (0.02) | 7.08 (0.06) | 0.61 (0.01) | 2.28 (0.02) |
+| 6. 30% of subtotals wrong by 50% | 2.36 (0.02) | 23.19 (0.11) | 2.63 (0.02) | 13.22 (0.11) | 2.52 (0.02) | 2.38 (0.02) | 13.37 (0.11) | 0.11 (0.01) | 4.57 (0.03) |
+| 7. Exact totals | −0.035 (0.001) | 24.03 (0.11) | 0.195 (0.010) | 1.22 (0.02) | −0.022 (0.009) | 2.36 (0.02) | 1.11 (0.02) | 0.365 (0.005) | 0.83 (0.01) |
+
+*Note.* Percentage points. A positive value means that iGRAS 2.0 with `reports="huber"` is more accurate. The differences are paired: they use the draws that both methods solved, so they can deviate slightly from the differences of the means in Table 1. In parentheses: the Monte Carlo standard error.
+
+**Table 3. Coverage of the nominal 95% intervals in percent (width)**
+
+| Case | iGRAS 2.0, huber | iGRAS 2.0, gls | GLS balancing | Generalized cross-entropy |
+|:---|---:|---:|---:|---:|
+| 1. Errors as stated, small | 95.4 (47.4) | 95.4 (47.3) | 90.3 (41.2) | 98.5 (4329) |
+| 2. Errors as stated, large | 95.3 (53.8) | 95.3 (53.8) | 88.5 (43.4) | 98.5 (4337) |
+| 3. All totals 3 times worse than stated | 93.2 (53.5) | 93.2 (53.4) | 88.0 (42.3) | 98.4 (4442) |
+| 4. One total 50% too high | 94.1 (54.1) | 94.0 (54.0) | 87.5 (42.7) | 98.4 (4494) |
+| 5. Subtotals 3 times worse than stated | 94.5 (50.8) | 94.0 (50.5) | 88.6 (42.3) | 98.5 (4333) |
+| 6. 30% of subtotals wrong by 50% | 93.4 (51.0) | 89.8 (50.5) | 85.8 (42.3) | 98.5 (4333) |
+| 7. Exact totals | 95.3 (46.4) | 95.3 (46.4) | 90.8 (40.4) | 98.5 (4329) |
+
+*Note.* Coverage: share of the cells that lie inside their interval, among the cells that are not zero and have an interval. In parentheses: the sum of the widths in percent of the sum of the absolute true values. The intervals of generalized cross-entropy follow from Chebyshev's inequality, as in its paper, and become wider with the range of its support points. This range was chosen in every draw as the one that predicts the older table best; in 21% of the draws it was the widest one, 25 times the value of the cell on both sides, as in the application of that paper. These draws make the mean width so large.
+
+What the tables show:
+
+- **Accuracy.** In this simulation iGRAS 2.0 with `reports="huber"` has the lower WAPE in 55 of the 56 comparisons with other methods (8 methods, 7 cases). The other method is more accurate in 1 of them, and there are no ties.
+- **Where another method is more accurate** (difference in percentage points). In case 7 entropy with a learned weight (by 0.022).
+- **Parts of the design.** The means can hide losses. If the draws are split by one setting at a time (growth rates, number of rows, negative cells, share of missing cells, kind of change, share of blocks with a subtotal: 14 parts), another method is more accurate than iGRAS 2.0 with `reports="huber"` in 17 of the 784 comparisons, and 11 are ties. The largest difference of each method in each case: if all rows and columns grow at the same rate, in case 1 GLS balancing (by 0.030) and entropy with a learned weight (by 0.046), in case 7 GLS balancing (by 0.075), entropy with a learned weight (by 0.096) and generalized cross-entropy (by 0.05); if the growth rates differ little, in case 3 entropy with a learned weight (by 0.08); if the growth rates differ most, in case 6 MKRAS (by 0.57). If cases 3 to 6 are split into small and large errors of the totals, another method is more accurate in 2 of the 64 comparisons: with small errors, in case 5 MKRAS (by 0.069), in case 6 MKRAS (by 0.39). MKRAS does not use the subtotals, which are worse than stated in cases 5 and 6.
+- **Choices for other methods.** For GLS balancing and for entropy with a learned weight the pilot chose between two estimates of φ by the mean WAPE over the seven cases. In the final run the chosen estimate has the lower mean, too, but the other one is more accurate in cases 1, 2 and 4 (by up to 1.3 and 1.4). With the other estimate both methods are less accurate than iGRAS 2.0 with `reports="huber"` in all seven cases.
+- **The two settings of iGRAS 2.0.** With `reports="gls"` the WAPE is lower in case 1 (by 0.030), case 2 (by 0.019), case 3 (by 0.082), case 4 (by 0.026) and case 7 (by 0.035). With `reports="huber"` the WAPE is lower in case 5 (by 0.286) and case 6 (by 2.36).
+- **iGRAS 1.0.** Its WAPE is high because of the missing cells: in one call they are filled in from the new totals, and the first stage also changes the known cells (by 10% of their sum). A check made after the run, with its first 640 draws in case 1, gives a mean WAPE of 32.8 in one call, 14.3 in two calls (the older table is completed to its own totals and then updated by pure GRAS) and 8.9 if no cell is missing; the standard errors are at most 0.45. In one call 16.5 cells per table get a wrong sign, in the other two uses none.
+- **Intervals.** The nominal 95% intervals of iGRAS 2.0 contain 95.3 to 95.4% of the true cells with `reports="huber"` and 95.3 to 95.4% with `reports="gls"` if the errors are as stated or the totals exact (cases 1, 2 and 7), and 93.2 to 94.5% and 89.8 to 94.0% if some errors are larger than stated (cases 3 to 6).
+
+The simulation was run in R. The packages for Python, Julia, MATLAB/Octave and Stata reproduce the results of iGRAS 2.0 for three of the draws up to rounding.
 
 ### Relation to Other Methods
 

@@ -333,6 +333,37 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
       whose cells are far below 1 need larger units or a smaller
       ``gras_tolerance``.
 
+    **Monte Carlo comparison.** Mean WAPE (the sum of the absolute errors of
+    all cells in percent of the sum of the absolute true values; lower is
+    better) in a simulation with 10,240 draws. Cases: (1) errors as stated,
+    small; (2) errors as stated, large; (3) all totals 3 times worse than
+    stated; (4) one total 50% too high; (5) subtotals 3 times worse than
+    stated; (6) 30% of subtotals wrong by 50%; (7) exact totals::
+
+        Method                (1)    (2)    (3)    (4)    (5)    (6)    (7)
+        --------------------------------------------------------------------
+        iGRAS 2.0, huber     8.63   9.96  11.18  10.97  10.00  10.50   8.45
+        iGRAS 2.0, gls       8.60<  9.95< 11.10< 10.94< 10.29  12.86   8.42<
+        iGRAS 1.0           32.58  34.80  39.97  36.60  33.69  33.69  32.48
+        GLS balancing        9.37  11.82  11.72  12.35  11.23  13.13   8.65
+        Entropy, 3 points    9.90  13.34  18.88  15.41  17.06  23.73   9.67
+        Entropy, learned     9.22  11.77  11.61  12.27  11.13  13.02   8.43<
+        Gen. cross-entropy  11.06  14.69  20.52  16.04  12.88  12.88  10.81
+        KRAS                 9.84  13.78  19.72  15.69  17.08  23.87   9.56
+        MKRAS                9.03  12.20  17.38  13.32  10.61  10.61   8.82
+        MR-GRAS              9.48  12.62  17.91  13.80  12.28  15.08   9.28
+
+    ``=`` marks a tie with iGRAS 2.0, huber (within 2 Monte Carlo standard
+    errors), ``<`` a method that is more accurate. iGRAS 1.0 is used in one
+    call: it fills in the missing cells from the new totals. In a check with
+    640 draws of case 1 its WAPE fell from 32.8 to 14.3 when the older table
+    was first completed to its own totals. A new table is estimated from an
+    older table with missing cells, three earlier tables, and totals and
+    subtotals with errors; seed 62000000, December 26, 2026, rigras 2.0.0.
+    Results on simulated tables need not hold for a given real table. The
+    README has the design, the differences with their standard errors and the
+    coverage of the intervals.
+
     **Relation to other methods.** Steps 2 and 4 adjust accounts by the
     reliability of their entries, an idea of Stone, Champernowne and Meade
     [4]_. IGRAS of Huang, Kobayashi and Tanji [5]_ means "Improved GRAS" and is
