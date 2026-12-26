@@ -7,7 +7,7 @@ cell (row by row). The weight of a cell is its size ``w = |y|``; zero and
 fixed cells have weight 0 and drop out, and the signs of the cells cancel.
 """
 from dataclasses import dataclass, field
-from numbers import Real
+from numbers import Integral, Real
 from statistics import NormalDist
 from types import SimpleNamespace
 from warnings import catch_warnings, simplefilter
@@ -382,14 +382,16 @@ def _growth(u, v):
 def _update_errors(g, x, skip, B):
     """Errors of a GRAS update g of a table that is known (x).
 
-    Returns errors and sizes relative to the mean size, and leverages.
+    Returns errors and sizes relative to the mean size, and leverages. A
+    cell that fills its row and its column almost alone follows from their
+    totals (leverage 1 but for rounding): it says nothing about the errors.
     """
     w = abs(g).ravel()
     if not w.any():
         return np.zeros((0, 3))
     m = w[w > 0].mean()
     h = w*B.quad(_pinv(B.gram(w), 1e-10))
-    k = (w > 0) & ~skip.ravel() & (h < 1 - 1e-12)
+    k = (w > 0) & ~skip.ravel() & (h < 1 - 1e-8)
     u = (g - x).ravel()
     u[abs(u) <= 1e-12*w] = 0
     return np.column_stack((u/m, w/m, h))[k]
@@ -1187,6 +1189,10 @@ def _reconcile(b_row, b_col, ival, seed_fit, bounds_of, solver, hooked,
     nr, nc = np.size(b_row), np.size(b_col)
     if not nr or not nc:
         raise IGRASInputError("b_row and b_col must not be empty")
+    # The same values as in the first stage: 1 and 0 count, too.
+    if not (isinstance(update, (bool, np.bool_))
+            or (isinstance(update, Integral) and update in (0, 1))):
+        raise IGRASInputError("update must be True or False")
     B = _Sums(nr, nc)
     b = np.concatenate((_numbers(b_row, nr, "b_row"),
                         _numbers(b_col, nc, "b_col")))
