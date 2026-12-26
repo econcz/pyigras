@@ -15,7 +15,7 @@ The same estimator is available in R ([rigras](https://github.com/econcz/rigras)
 - [Installation](#installation)
 - [Quick Start](#quick-start)
 - [How iGRAS Works](#how-igras-works): [In Plain Terms](#in-plain-terms), [A Worked Example](#a-worked-example), [The Two Stages](#the-two-stages), [Formal Statement](#formal-statement), [Stopping and Precision](#stopping-and-precision), [Zeros, Signs, Fixed Cells and Bounds](#zeros-signs-fixed-cells-and-bounds), [Rounding Safeguards](#rounding-safeguards), [Pure GRAS](#pure-gras), [Fitted Table and Completed Data](#fitted-table-and-completed-data-update), [Relation to RAS and IPF](#relation-to-ras-and-iterative-proportional-fitting), [Applications](#applications)
-- [Uncertain Totals, Subtotals and Standard Errors](#uncertain-totals-subtotals-and-standard-errors): [In Plain Terms](#what-is-new-in-plain-terms), [The Four Steps](#the-four-steps), [Standard Errors and Intervals](#standard-errors-and-intervals), [Which Setting to Use](#which-setting-to-use), [Monte Carlo Comparison](#monte-carlo-comparison), [Relation to Other Methods](#relation-to-other-methods)
+- [Uncertain Totals, Subtotals and Standard Errors](#uncertain-totals-subtotals-and-standard-errors): [In Plain Terms](#what-is-new-in-plain-terms), [The Four Steps](#the-four-steps), [Standard Errors and Intervals](#standard-errors-and-intervals), [Which Setting to Use](#which-setting-to-use), [Rules in Detail](#rules-in-detail), [Monte Carlo Comparison](#monte-carlo-comparison), [Relation to Other Methods](#relation-to-other-methods)
 - [Examples](#examples):
   [1. Pure GRAS](#1-pure-gras-rebalancing-a-complete-table),
   [2. Fixed Cells, Zero Diagonal and Bounds](#2-fixed-cells-an-exact-zero-diagonal-and-bounds),
@@ -29,6 +29,7 @@ The same estimator is available in R ([rigras](https://github.com/econcz/rigras)
 - [User Reference](#user-reference): [igras()](#igras), [gras()](#gras), [Returns](#returns)
 - [Warnings and Troubleshooting](#warnings-and-troubleshooting)
 - [Limitations](#limitations)
+- [What's New in 2.0.2](#whats-new-in-202)
 - [What's New in 2.0.0](#whats-new-in-200)
 - [Citing](#citing)
 - [Acknowledgments](#acknowledgments) · [Bibliography](#bibliography) · [License](#license)
@@ -185,7 +186,7 @@ The test is made at the start (sweep 0) and after every completed sweep, on unro
 
 ### Rounding Safeguards
 
-An exactly balanced line keeps the factor one. A sole free nonzero cell receives the residual target directly, and two opposite cells at zero net share one scaled geometric mean. Negative targets use the reciprocal factor so that opposite totals are treated alike. For subnormal cells or a stalled table, GRAS can resolve successive single-cell lines directly; this shortcut is accepted only if all signs and both sets of totals match exactly. Large sums and ratios use scaled arithmetic. Values of the first stage of at most `1e-12` times its largest cell are rounding noise and are set to zero before the second stage, because their sign could otherwise decide whether a call is solved.
+An exactly balanced line keeps the factor one. A sole free nonzero cell receives the residual target directly, and two opposite cells at zero net share one scaled geometric mean. Negative targets use the reciprocal factor so that opposite totals are treated alike. For subnormal cells or a stalled table, GRAS can resolve successive single-cell lines directly; this shortcut is accepted only if all signs and both sets of totals match exactly. Large sums and ratios use scaled arithmetic. Values of the first stage of at most `1e-12` times its largest cell are rounding noise and are set to zero before the second stage, because their sign could otherwise decide whether a call is solved. A known cell that is itself that small is kept.
 
 ### Pure GRAS
 
@@ -238,7 +239,7 @@ This section describes the additions of version 2.0. They start only if one of t
 **Step 2: reconcile the new totals.** **b** holds the reported totals (`b_row`, then `b_col`), *s*ₖ is the standard error of total *k* (`se_row`, `se_col`; 0 means exact) and **S** = diag(*s*ₖ²).
 
 - *Check.* *d* is the sum of the row totals minus the sum of the column totals. If *d*² / Σₖ *s*ₖ² is larger than 3.84 (= 1.96²), the stated errors are too small for this gap. All *s*ₖ² are then multiplied by this ratio (`factor`), and a note says so.
-- *What the last two tables show.* τ₁² and τ₂² are the variances of the logarithmic growth of the row totals and of the column totals from the last earlier table to the older one, weighted by size (`tau` holds τ₁ and τ₂). φ = Σₑ (*a*ₑ − *f*ₑ)² / Σₑ |*f*ₑ| (`phi`) is the size of the update errors: **f** is the GRAS update of the last earlier table to the older totals, and the sums run over the known cells.
+- *What the last two tables show.* τ₁² and τ₂² are the variances of the logarithmic growth of the row totals and of the column totals from the last earlier table to the older one, weighted by size (`tau` holds τ₁ and τ₂); only totals that are positive in both years count. φ = Σₑ (*a*ₑ − *f*ₑ)² / Σₑ |*f*ₑ| (`phi`) is the size of the update errors: **f** is the GRAS update of the last earlier table to the older totals, and the sums run over the known cells.
 - *Estimate.* **w** is |**z**| scaled to the mean of the two new grand totals, **m** = **B** **w**, **H** = **B** diag(**w**) **B**′, **T** is the diagonal matrix with τ₁² for rows and τ₂² for columns, **V**₀ = **H** **T** **H** + φ **H** and **Q** = (**V**₀ + **S**)⁺. The common growth *g* and the reconciled totals **b̂** are
 
   *g* = **m**′ **Q** **b** / (**m**′ **Q** **m**),  **b̂** = *g* **m** + **V**₀ **Q** (**b** − *g* **m**).
@@ -269,12 +270,28 @@ This section describes the additions of version 2.0. They start only if one of t
 | Situation | Setting |
 |---|---|
 | Standard errors of the totals are known, at least roughly | Give `se_row` and `se_col` (one number for all rows or columns is enough) and, if you have earlier tables, `history`. |
+| A new total is not known | Give a rough value with a very large standard error. The total then follows from the other totals and, with `history`, from their common growth. |
 | Some subtotals are doubtful | Keep `reports="huber"`, the default. The final `weight` shows which subtotals do not fit. |
 | All subtotals and their standard errors can be trusted | `reports="gls"` takes them literally. If every subtotal lies within 1.345 standard errors of the table, both settings give the same result. |
 | The totals disagree and no standard errors are known | `conflict="rescale"` moves both grand totals to their mean. This is a convention, not an estimate. If one set of totals is better than the other, rough standard errors say so. |
 | There are no earlier tables | Totals with standard errors are still reconciled, but there are no standard errors of the results. Subtotals with standard errors need at least one earlier table; without it they are an error. |
 | Cells of the older table are missing | Give its own totals (`a_row`, `a_col`) and `history`. The missing cells are then completed by least squares, and their error is part of the standard errors. Otherwise TMPinvi fills them in as in version 1.0, without standard errors. |
 | The totals are exact, agree, and nothing else is known | Leave the new arguments out: this is version 1.0. With a complete older table, `history` alone adds standard errors to the result of pure GRAS. |
+
+### Rules in Detail
+
+The four steps leave some details open. All five packages follow the same rules:
+
+- **Growth of the totals.** The growth of a row or column is the logarithm of a ratio: its older total divided by its total in the last earlier table. Only rows and columns whose two totals are positive count. τ₁² is the variance of the growth of the rows and τ₂² that of the columns, both weighted by the totals of the last earlier table.
+- **Smallest update errors.** φ is at least `1e-8` times the mean size of the nonzero cells of **f**. This limit matters only if the last earlier table predicts the older one almost without error; a note then says so.
+- **Fit of the variance law.** The errors of each update are measured in units of the mean size of its nonzero cells. ρₑ is the size of the updated cell in these units, and *h*ₑ is its leverage: the share of its error variance that the true totals remove. The variance of an error is taken as σ² [(1 − κ) ρₑ + κ ρₑ²] (1 − *h*ₑ). For each κ = 0, 0.05, 0.1, …, 1, σ² is the mean of the squared standardized errors. The κ with the largest normal likelihood is used, and the smallest one if several are equally good. Then *a* is σ² (1 − κ) times the mean size of the nonzero cells of **y**, and *b* is σ² κ.
+- **Cells that do not count in this fit.** Cells that were completed in step 1 are left out, and so are cells that fill their row and their column almost alone (1 − *h*ₑ below `1e-8`), because the totals determine them. An earlier table that GRAS cannot update to the next one is left out, too; a note says so.
+- **Missing cells that were zero.** A missing cell that is zero in the last earlier table counts as positive. Its start value *q*ₑ is small: `1e-4` times its row total times its column total, divided by the grand total (absolute values of the older totals). If you know that the cell is negative, supply an estimate of it.
+- **Separate parts of the table.** Zeros can divide a table into parts that share no row and no column. In each part, the row totals and the column totals must have the same sum. The gap is therefore closed in every part on its own, in proportion to the variances *s*ₖ² of its totals. The ratio that is compared with 3.84 uses all totals.
+- **Smallest size of a cell.** A positive cell of **x** is at least 10⁻⁴ |*y*ₑ| or 1% of its upper bound, whichever is smaller. For a negative cell, the lower bound takes the place of the upper one.
+- **Cells at a limit.** A cell counts as held at a limit if its distance from the limit is at most `1e-6` of its size.
+- **Stated standard errors.** They are 0 (exact) or between `1e-100` and `1e100`, because their squares are needed.
+- **Rounding.** Whether a very small number is only rounding noise is judged by the size of its own cell, row or column, not by the largest number of the table.
 
 ### Monte Carlo Comparison
 
@@ -356,7 +373,7 @@ The name was used earlier: IGRAS of Huang, Kobayashi and Tanji (2008) means "Imp
 
 ## Examples
 
-Each example below (and the Quick Start) is self-contained; the output shown was produced by running it with pyigras 2.0.0 and pytmpinvi 5.1.2 on Python 3.12.
+Each example below (and the Quick Start) is self-contained; the output shown was produced by running it with pyigras 2.0.2 and pytmpinvi 5.1.2 on Python 3.12.
 
 ### 1. Pure GRAS: Rebalancing a Complete Table
 
@@ -984,12 +1001,13 @@ The arguments of version 2.0 add the following messages. The errors are of type 
 
 | Message | Cause and remedy |
 |---|---|
-| … must hold n finite numbers / … must not be negative / … must be a (complete) finite numeric r x c matrix / sub must hold 0 and 1, … / subtotals need b_sub (values) and sub (cells) / level must be a number between 0 and 1 | An argument with a wrong size or invalid values. |
+| … must hold n finite numbers / … must be a vector, not a matrix / … must not be negative / … must be 0 or between 1e-100 and 1e+100 / … must be a (complete) finite numeric r x c matrix / sub must hold 0 and 1, … / subtotals need b_sub (values) and sub (cells) / b_row and b_col must not be empty / level must be a number between 0 and 1 / update must be True or False | An argument with a wrong size or invalid values. A standard error is 0 (exact) or a number between these limits, because its square is needed. |
 | subtotals with standard errors, and subtotals or bounds together with uncertain totals, need at least one earlier table in history: … | Without an earlier table the size of the update errors is unknown, so their weight against the other errors is, too. Give `history`, or state the subtotals (and totals) as exact. |
 | exact subtotal m contradicts the totals or the other exact subtotals / no table meets the exact totals, exact subtotals and bounds | Give a standard error to the figures that may be wrong, or widen the bounds. |
 | grand totals of different sign cannot be rescaled / the grand totals of the older table and of the new totals must have the same sign | The growth of the totals must be a positive factor. Check the totals. |
 | the (exact) totals of a separate block of the table disagree | The zeros divide the table into blocks without common cells, and the totals of one block do not agree. Check them or give them standard errors. |
 | row/column i has no free cell but a nonzero exact total / row/column i cannot reach the total t with cells of one sign | The zeros and signs of the older table do not allow this total. Check the table and the total. |
+| the total of row/column i is lost in the rounding of much larger totals: state a smaller standard error for it | The other totals are larger by so many orders that the estimate of this total has no correct digit. With a smaller standard error it stays close to its reported value. |
 | bounds contradict the sign of a cell | Cells keep their sign, so a bound must leave room for it. |
 | a_row and a_col have different sums / a_row and a_col disagree with the known cells of ival / ival is complete, but its sums differ from a_row and a_col | The totals of the older table are exact and must agree with each other and with its known cells. For a complete `ival` leave them out. |
 | the missing cells cannot meet the totals a_row and a_col with the signs of the last earlier table; supply a cell that changed its sign | The signs of missing cells come from the last earlier table. Give the value of a cell that changed its sign. |
@@ -1021,6 +1039,18 @@ With the arguments of version 2.0:
 - **Signs and zeros** are those of the older table and do not change.
 - **Small units.** The tolerance of GRAS is relative to at least 1. Tables whose cells are far below 1 need larger units or a smaller `gras_tolerance`.
 
+## What's New in 2.0.2
+
+Version 2.0.2 corrects errors that further tests of version 2.0.0 have found. The method and the arguments are the same, and calls that version 2.0.0 solved correctly return the same results up to rounding. The errors concerned rare tables, most of them with very small numbers beside very large ones. There is no version 2.0.1.
+
+- **Very small numbers beside very large ones.** Small known cells, small uncertain totals and small totals of earlier tables could be taken for rounding noise: they were set to zero, or the call stopped with an error. Now every number is judged by the size of its own cell, row or column. For known cells this also concerns calls written for version 1.0.
+- **Missing cells of the older table.** In rare cases the search for them stopped although there was a solution. A new algorithm finds it. Small rounding differences between the totals of the older table and separate groups of missing cells no longer stop the call.
+- **Unknown totals.** If several totals have a very large standard error, their estimates no longer lose digits.
+- **Standard errors.** A cell that fills its row and its column almost alone no longer counts for the variance law: its update error is only rounding noise.
+- **Inputs.** A matrix in place of a vector of totals, empty totals and standard errors that cannot be squared give a clear message.
+- **Numbers.** Complex numbers and numbers written as text were accepted. Both are errors now.
+- **Documentation.** The new section "Rules in Detail" has all rules of the method, among them those that were missing: which totals count for their growth, how the variance law is fitted, and the smallest size of a cell.
+
 ## What's New in 2.0.0
 
 Version 2.0.0 adds uncertain data and standard errors. Calls written for version 1.0 return the same tables as before, up to rounding.
@@ -1044,7 +1074,7 @@ Bolotov, I. (2025). CLSP: Linear Algebra Foundations of a Modular Two-Step Conve
 
 and the version of the package you used (`igras.__version__`):
 
-pyigras, version 2.0.0: Imputation-Initialized Generalized RAS [Python package]. [https://github.com/econcz/pyigras](https://github.com/econcz/pyigras)
+pyigras, version 2.0.2: Imputation-Initialized Generalized RAS [Python package]. [https://github.com/econcz/pyigras](https://github.com/econcz/pyigras)
 
 ```bibtex
 @article{temurshoev2013gras,
@@ -1072,14 +1102,14 @@ pyigras, version 2.0.0: Imputation-Initialized Generalized RAS [Python package].
 
 @software{pyigras,
   title   = {pyigras: Imputation-Initialized Generalized {RAS}},
-  version = {2.0.0},
+  version = {2.0.2},
   url     = {https://github.com/econcz/pyigras}
 }
 ```
 
 ## Acknowledgments
 
-The preparation of versions 1.0.0, 1.0.2 and 2.0.0 — code, tests and documentation — was assisted by Claude (Anthropic), an AI assistant.
+The preparation of versions 1.0.0, 1.0.2, 2.0.0 and 2.0.2 — code, tests and documentation — was assisted by Claude (Anthropic), an AI assistant.
 
 ## Bibliography
 

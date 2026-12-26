@@ -255,11 +255,12 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
        w is ``|z|`` scaled to the mean of the two new sums, ``m = B w`` and
        ``H = B diag(w) B'``. The last earlier table and the older one show the
        variances of the logarithmic growth of the row totals and of the column
-       totals (the squares of ``tau``, on the diagonal of T) and the size of
-       the errors of an update (``phi``). With ``V0 = H T H + phi H`` and
-       ``Q = (V0 + S)^+`` the common growth is ``g = m'Q b / (m'Q m)`` and the
-       reconciled totals are ``b^ = g m + V0 Q (b - g m)``: a compromise
-       between the older totals times g and the reported ones.
+       totals (the squares of ``tau``, on the diagonal of T; only totals that
+       are positive in both years count) and the size of the errors of an
+       update (``phi``). With ``V0 = H T H + phi H`` and ``Q = (V0 + S)^+`` the
+       common growth is ``g = m'Q b / (m'Q m)`` and the reconciled totals are
+       ``b^ = g m + V0 Q (b - g m)``: a compromise between the older totals
+       times g and the reported ones.
 
        Exact totals that agree are not changed. Exact totals that disagree are
        an error, unless ``conflict="rescale"`` moves both sums to their mean.
@@ -303,6 +304,8 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
     - *The totals disagree and no standard errors are known:*
       ``conflict="rescale"`` is a convention, not an estimate. If one set of
       totals is better than the other, rough standard errors say so.
+    - *A new total is not known:* give a rough value with a very large standard
+      error. The total then follows from the other figures.
     - *There are no earlier tables:* totals with standard errors are still
       reconciled, but the results have no standard errors. Subtotals with
       standard errors need at least one earlier table.
@@ -370,8 +373,9 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
     **Relation to other methods.** Steps 2 and 4 adjust accounts by the
     reliability of their entries, an idea of Stone, Champernowne and Meade
     [4]_. IGRAS of Huang, Kobayashi and Tanji [5]_ means "Improved GRAS" and is
-    a different method. The README has a worked example with its output, a
-    Monte Carlo comparison with other methods and the literature.
+    a different method. The README has all rules in detail, a worked example
+    with its output, a Monte Carlo comparison with other methods and the
+    literature.
 
     References
     ----------

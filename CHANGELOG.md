@@ -3,6 +3,26 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
 
+## [2.0.2] – 2026-12-26
+
+Version 2.0.2 corrects errors that further tests of version 2.0.0 have found. The method and the arguments are the same, and calls that version 2.0.0 solved correctly return the same results up to rounding. There is no version 2.0.1.
+
+### Fixed
+
+- Very small numbers beside very large ones. Known cells, uncertain totals and totals of earlier tables below about `1e-12` times the largest one were set to zero, or the call stopped with an error. Every number is now judged by the size of its own cell, row or column. For known cells this also concerns calls without the new arguments.
+- Missing cells of the older table. In rare cases the search for them stopped with an error although there was a solution, or it needed hundreds of steps. A new algorithm solves these cases.
+- Rounded totals of the older table (`a_row`, `a_col`). If the missing cells form separate groups, a small rounding difference within a group stopped the call with a message about a changed sign. The difference is now spread over the group. As before, `a_row` and `a_col` must have the same sum.
+- Several totals with very large standard errors (unknown totals): their estimates lost digits.
+- A cell that fills its row and its column almost alone no longer counts for the variance law (`a`, `b`): its update error is only rounding noise.
+- A matrix in place of a vector of totals, empty totals, and standard errors that are neither 0 nor between `1e-100` and `1e100` give a clear message.
+- A wrong value of `update` together with a new argument is an error.
+- Complex numbers and numbers written as text were accepted. Both are errors now.
+
+### Added
+
+- Documentation: all rules of the method in detail, among them those that were missing: which totals count for their growth (only those that are positive in both years), how the variance law is fitted, and the smallest size of a cell.
+- Tests: 26 more calls with saved results, the balancing alone, and unusual inputs.
+
 ## [2.0.0] – 2026-12-26
 
 The totals may now be uncertain. `igras()` takes the standard errors of the row and column totals, known sums of some cells (subtotals) and earlier tables, reconciles them, and returns standard errors and intervals. Calls without the new arguments run the code of version 1.0 and return the same tables up to rounding.
