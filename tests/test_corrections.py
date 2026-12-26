@@ -68,6 +68,9 @@ class Corrections(unittest.TestCase):
                 # orders.
                 warnings.simplefilter("error")
                 warnings.filterwarnings("ignore", "(?s).*differ in scale")
+                # NumPy 2.0 on macOS may warn of a division by zero in any
+                # product of matrices, also with ordinary numbers.
+                warnings.filterwarnings("ignore", ".*encountered in matmul")
                 f = igras(**args)
                 self.assertEqual(f.reconcile is None,
                                  case.startswith("version1"))
