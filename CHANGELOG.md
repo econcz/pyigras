@@ -3,7 +3,7 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
 
-## [2.0.2] – 2026-12-26
+## [2.0.2] – 2026-12-27
 
 Version 2.0.2 corrects errors that further tests of version 2.0.0 have found. The method and the arguments are the same, and calls that version 2.0.0 solved correctly return the same results up to rounding. There is no version 2.0.1.
 
