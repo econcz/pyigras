@@ -344,7 +344,8 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
         --------------------------------------------------------------------
         iGRAS 2.0, huber     8.63   9.96  11.18  10.97  10.00  10.50   8.45
         iGRAS 2.0, gls       8.60<  9.95< 11.10< 10.94< 10.29  12.86   8.42<
-        iGRAS 1.0           32.58  34.80  39.97  36.60  33.69  33.69  32.48
+        iGRAS 1.0 (CLSP-PI
+          + pure GRAS)      32.58  34.80  39.97  36.60  33.69  33.69  32.48
         GLS balancing        9.37  11.82  11.72  12.35  11.23  13.13   8.65
         Entropy, 3 points    9.90  13.34  18.88  15.41  17.06  23.73   9.67
         Entropy, learned     9.22  11.77  11.61  12.27  11.13  13.02   8.43<
@@ -354,8 +355,10 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
         MR-GRAS              9.48  12.62  17.91  13.80  12.28  15.08   9.28
 
     ``=`` marks a tie with iGRAS 2.0, huber (within 2 Monte Carlo standard
-    errors), ``<`` a method that is more accurate. iGRAS 1.0 is used in one
-    call: it fills in the missing cells from the new totals. In a check with
+    errors), ``<`` a method that is more accurate. iGRAS 1.0 fills in the
+    missing cells by convex least squares programming with prior information
+    (CLSP-PI) and balances the completed table by pure GRAS. It is used in one
+    call: the missing cells are filled in from the new totals. In a check with
     640 draws of case 1 its WAPE fell from 32.8 to 14.3 when the older table
     was first completed to its own totals. A new table is estimated from an
     older table with missing cells, three earlier tables, and totals and

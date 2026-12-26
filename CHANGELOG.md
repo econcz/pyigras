@@ -3,7 +3,7 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
 
-## [2.0.0] – Unreleased
+## [2.0.0] – 2026-12-26
 
 The totals may now be uncertain. `igras()` takes the standard errors of the row and column totals, known sums of some cells (subtotals) and earlier tables, reconciles them, and returns standard errors and intervals. Calls without the new arguments run the code of version 1.0 and return the same tables up to rounding.
 
