@@ -14,7 +14,7 @@ from warnings import catch_warnings, simplefilter
 
 import numpy as np
 
-from .balance import IGRASInputError, _limits, _targets, gras
+from .balance import IGRASInputError, _limits, _real_array, _targets, gras
 
 
 @dataclass(frozen=True)
@@ -182,67 +182,130 @@ def _size(P, N, B):
 
 # ---- Step 1: complete the older table and learn from earlier ones --------
 
-def _update(x, r, c, tol, it):
+def _update(x, r, c, tol, it, size=0):
     """GRAS update of an earlier table.
 
     A line of one sign whose new total is zero becomes zero, the limit of
-    the GRAS factor.
+    the GRAS factor. Zero but for rounding is judged within the line: by
+    its cells in x and by the known cells behind the new total (size: their
+    sizes, added up by row and by column). A total of the other sign can
+    only be rounding: there the largest total counts, too.
     """
-    x = x.copy()
-    none = 1e-12*max(abs(r).max(), abs(c).max())
+    x, total, nr = x.copy(), np.concatenate((r, c)), len(r)
+    most = abs(total).max()
 
-    def one(z):
-        return z.any(1) & (~(z > 0).any(1) | ~(z < 0).any(1))
+    def lines(v):
+        return np.concatenate((v.sum(1), v.sum(0)))
 
     while True:
-        i, j = (abs(r) <= none) & one(x), (abs(c) <= none) & one(x.T)
-        if not i.any() and not j.any():
+        plus, minus = lines(x > 0) > 0, lines(x < 0) > 0
+        right = total*(plus*1.0 - minus) > 0
+        near = np.maximum(np.maximum(size, lines(abs(x))),
+                          np.where(right, 0, most))
+        zero = (plus != minus) & (abs(total) <= 1e-12*near)
+        if not zero.any():
             break
-        x[i] = 0
-        x[:, j] = 0
+        x[zero[:nr]] = 0
+        x[:, zero[nr:]] = 0
+        total[zero] = 0
     with catch_warnings():
         simplefilter("ignore")
-        return gras(x, r, c, tol, it).x
+        return gras(x, total[:nr], total[nr:], tol, it).x
 
 
-def _nonnegative(q, u, sg, d, B):
+def _nonnegative(q, u, sg, d, N, B, slack):
     """min sum (z - q)^2 / (2u) subject to B(sg z) = d and z >= 0.
 
-    Newton steps on the multipliers of the row and column totals.
+    The cells are z = max(y, 0) with y - q = u sg (m[i] + m[j]), one
+    multiplier m per line, and the function of m to be minimized consists of
+    quadratic pieces: Newton steps, each to the exact minimum along its
+    direction, end after a few steps. Kept is y and not m, which can be
+    larger by many orders. N: separate blocks of missing cells, see
+    _parts(); in each of them the totals d of the rows and of the columns
+    agree. The gap of a line is compared with its size: a small line must
+    not be lost beside a large one. slack: what a line may miss because its
+    total or its known cells are rounded.
     """
-    on = u > 0
+    nr = B.nr
+    line, size = N.any(1), np.maximum(abs(d), B.of(q))
+    limit = np.maximum(1e-8*size.max(), slack)
 
-    def at(m):
-        z = np.where(on, np.maximum(q + u*sg*B.back(m), 0), 0)
-        return m, z, (z[on]**2 / u[on]).sum()/2 - (d*m).sum(), B.of(sg*z) - d
+    def even(v, M):
+        # Takes the difference between the rows and the columns of each part
+        # (the columns of M) out of v, most of it from the large lines.
+        return v - size*(M @ ((M.T @ v)/(abs(M).T @ size)))
 
-    size = max(abs(d).max(), B.of(q).max())
-    best = a = at(np.zeros(d.size))
-    for k in range(1, 501):
-        m, z, f, g = a
-        gap = abs(g).max()
-        if gap <= 1e-15*size:
+    def parts(free):
+        # Parts of a block that are connected by free cells; a line without
+        # a free cell is a part of its own.
+        M = _parts(free.reshape(nr, -1))
+        return np.hstack((M, np.eye(B.n)[:, line & ~M.any(1)]))
+
+    y = terms = best = q
+    total, least, idle = d, np.inf, 0
+    for _ in range(500):
+        z = np.maximum(y, 0)
+        sums = B.of(z)
+        # Gaps of the lines, without the rounding noise in the sums of a
+        # block and of a part. Free cells cannot close a gap between parts
+        # (apart).
+        M = parts(z > 0)
+        g = even(B.of(sg*z) - total, N)
+        e = M.T @ g
+        apart = bool(np.any(
+            abs(e) > 1e-14*(abs(M).T @ np.maximum(size, sums))))
+        if not apart:
+            g = even(g, M)
+        gap = (abs(g[line])/np.maximum(size, 1e-4*sums)[line]).max()
+        if gap < least:
+            best, least, idle = z, gap, 0
+        else:
+            idle += 1
+        if least <= 1e-15 or (idle >= 5 and least <= 1e-10):
             break
-        # A cell at zero keeps a small weight, so a line can leave zero.
-        step = -_pinv(B.gram(u*np.where(z > 0, 1, 1e-6)), 1e-14) @ g
-        slope, s = (g*step).sum(), 1.0
-        while True:
-            a = at(m + s*step)
-            if (a[2] <= f + 1e-4*s*slope or abs(a[3]).max() < gap/2
-                    or s < 1e-12):
+        # Newton step with the free cells, or the parts move against each
+        # other until cells at zero open.
+        use = (z > 0) != apart
+        G = B.gram(u*use)
+        p = (-M @ (_pinv(M.T @ G @ M, 1e-14) @ e) if apart else
+             -_pinv(G, 1e-14) @ g)
+        v, most = u*sg*B.back(p), u*B.back(abs(p))
+        v[abs(v) <= 1e-14*most] = 0
+        # The slope along p rises with the curvature sum(v^2/u) of the free
+        # cells.
+        w = np.divide(v**2, u, out=np.zeros(v.size), where=v != 0)
+        start = -w[use].sum()
+        if start == 0:
+            break
+        turn = np.flatnonzero((v != 0) & ((y > 0) == (v < 0)))
+        turn = turn[np.argsort(-y[turn]/v[turn], kind="stable")]
+        at = np.append(0, -y[turn]/v[turn])
+        opens = np.where(v[turn] > 0, w[turn], 0)
+        curve = (w[(y > 0) & (v > 0)].sum() + np.cumsum(np.append(0, opens))
+                 + np.cumsum(np.append(0, (w[turn] - opens)[::-1]))[::-1])
+        slope = start + np.append(0, np.cumsum(curve[:-1]*np.diff(at)))
+        n = np.flatnonzero(slope < 0)[-1]
+        if curve[n] > 0:
+            s = at[n] - slope[n]/curve[n]
+        else:
+            # No cells with these signs have the totals: p proves it. If only
+            # rounding is the cause, the smallest change of the totals helps.
+            if (p*d).sum() > (abs(p)*limit).sum():
                 break
-            s /= 2
-        if abs(a[3]).max() < abs(best[3]).max():
-            best = a
-        elif k > 5 and abs(best[3]).max() <= 1e-11*size:
-            break
-    if abs(best[3]).max() > 1e-8*size:
+            s = at[n]
+            change = even(size*p, N)
+            total = total + slope[n]*change/(change*p).sum()
+        y = y + s*v
+        terms = np.maximum(np.maximum(terms, abs(y)), s*most)
+    if np.any(abs(B.of(sg*best) - d) > limit):
         raise IGRASInputError(
             "the missing cells cannot meet the totals a_row and a_col with "
             "the signs of the last earlier table; supply a cell that changed "
             "its sign")
-    # Rounding noise in cells that are zero.
-    return np.where(best[1] > 1e-12*size, best[1], 0)
+    # Rounding noise in cells that are zero: small beside the values that the
+    # cell has passed through and beside both of its lines.
+    lines = np.minimum(size[:nr, None], size[None, nr:]).ravel()
+    return np.where(best > np.minimum(1e-10*terms, 1e-12*lines), best, 0)
 
 
 def _complete(A, miss, G, r, c, B):
@@ -251,17 +314,21 @@ def _complete(A, miss, G, r, c, B):
     G is the last earlier table, updated to these totals: it gives the
     signs and sizes.
     """
-    nr = B.nr
-    big, least = max(abs(r).max(), abs(c).max()), 1e-9*abs(G).sum()
+    nr, a = B.nr, np.concatenate((r, c))
+    big, least = abs(a).max(), 1e-9*abs(G).sum()
     sg = np.where(G < 0, -1.0, 1.0)
     # A cell that is zero in the earlier table starts from a small value.
-    small = 1e-4*np.maximum(abs(np.outer(r, c))
-                            / max(abs(r.sum()), 1e-9*abs(r).sum()), least)
+    whole = max(abs(r.sum()), 1e-9*abs(r).sum())
+    small = 1e-4*np.maximum(
+        abs(np.outer(r, c))/(whole if whole > 0 else 1.0), least)
     q = np.where(G == 0, small, abs(G))
     A, miss = np.where(miss, 0, A), miss.copy()
     while True:
-        d = np.concatenate((r, c)) - B.of(A.ravel())
-        d[abs(d) <= 1e-10*big] = 0
+        # What the known cells leave of the totals. Zero but for rounding is
+        # judged by the total and the known cells of the line.
+        size = np.maximum(abs(a), B.of(abs(A).ravel()))
+        d = a - B.of(A.ravel())
+        d[abs(d) <= 1e-10*size] = 0
         # A cell that is alone in its row or column is given by the total,
         # and so is its sign.
         ni, nj = miss.sum(1), miss.sum(0)
@@ -277,15 +344,26 @@ def _complete(A, miss, G, r, c, B):
         if not zero.any():
             break
         miss &= (B.back(zero*1.0) == 0).reshape(miss.shape)
-    if np.any((plus + minus == 0) & (abs(d) > 1e-6*big)):
+    # The totals may be rounded: a line without missing cells may miss its
+    # total, and so the rests of a separate block of missing cells may
+    # disagree. Their difference is spread in proportion to them; no sign
+    # changes.
+    full, N = plus + minus == 0, _parts(miss)
+    q = np.where(miss, q, 0).ravel()
+    u = np.where(miss.ravel(), np.maximum(q, least), 0)
+    gap, rest = N.T @ d, abs(N).T @ abs(d)
+    most = np.maximum(abs(d), B.of(q))[~full].max(initial=0)
+    if (np.any(full & (abs(d) > 1e-6*big))
+            or np.any(abs(gap) > np.maximum(np.minimum(1e-6*big, 1e-2*rest),
+                                            1e-8*most))):
         raise IGRASInputError(
             "a_row and a_col disagree with the known cells of ival")
-    u = np.where(miss, np.maximum(q, least), 0)
     if miss.any():
-        z = _nonnegative(np.where(miss, q, 0).ravel(), u.ravel(), sg.ravel(),
-                         d, B)
+        d = d - abs(d)*(N @ (gap/np.where(rest > 0, rest, 1)))
+        z = _nonnegative(q, u, sg.ravel(), np.where(full, 0, d), N, B,
+                         1e-6*size)
         A = A + sg*z.reshape(A.shape)
-    return A, u, miss
+    return A, u.reshape(A.shape), miss
 
 
 def _growth(u, v):
@@ -360,7 +438,8 @@ def _learn(tables, G, miss, B, tol, it):
             break
         x = tables[k]
         try:
-            g = _update(tables[k-1], x.sum(1), x.sum(0), tol, it)
+            g = _update(tables[k-1], x.sum(1), x.sum(0), tol, it,
+                        B.of(abs(x).ravel()))
         except (ValueError, ArithmeticError, RuntimeError):
             notes.append(f"earlier table {k} could not be updated to the "
                          "next one and was left out")
@@ -402,19 +481,23 @@ def _line(k, nr):
     return f"row {k + 1}" if k < nr else f"column {k - nr + 1}"
 
 
-def _totals(z, b, s, tau2, phi, conflict, tol, B):
+def _totals(z, b, s, tau2, phi, conflict, tol, B, size=None):
     """Estimate of the totals as gain @ b.
 
     z: older table without its fixed cells; b, s: new totals and standard
-    errors, net of fixed cells. S: variances of the totals, grow @ grow.T:
-    covariance of the growth of the totals.
+    errors, net of fixed cells; size: sizes of the totals with fixed cells.
+    S: variances of the totals, grow @ grow.T: covariance of the growth of
+    the totals.
     """
     nr, n = B.nr, B.n
     side = np.repeat([0, 1], [nr, n - nr])
     N = _parts((z != 0).reshape(nr, -1))
     b, s, notes = b.copy(), s.copy(), []
     empty = ~N.any(1)
-    gone = np.flatnonzero(empty & (abs(b) > tol*max(1, abs(b).max())))
+    if size is None:
+        size = np.maximum(1, abs(b))
+    gone = np.flatnonzero(
+        empty & (abs(b) > np.maximum(tol*size, 1e-14*abs(b).max())))
     if gone.size:
         if (s[gone] == 0).any():
             raise IGRASInputError(
@@ -449,7 +532,11 @@ def _totals(z, b, s, tau2, phi, conflict, tol, B):
                     "the totals of a separate block of the table disagree")
             notes.append("both grand totals were rescaled to their mean")
         return dict(out, estimate=b)
-    factor = (sums[0] - sums[1])**2/(s**2).sum()
+    # A difference that is only rounding says nothing about the errors.
+    gap = sums[0] - sums[1]
+    if abs(gap) <= 1e-14*abs(b).sum():
+        gap = 0.0
+    factor = gap**2/(s**2).sum()
     if factor > 3.84:
         out["factor"], out["S"] = float(factor), factor*s**2
         notes.append(
@@ -482,13 +569,31 @@ def _totals(z, b, s, tau2, phi, conflict, tol, B):
         S = close*S
         np.fill_diagonal(S, 0)
         np.fill_diagonal(S, abs(S).sum(1))
-        Q = _pinv(out["grow"] @ out["grow"].T + phi*H + S, 1e-13)
+        C = out["grow"] @ out["grow"].T + phi*H
+        Q = _pinv(C + S, 1e-13)
         q = Q @ m
         out["g"] = float((q*(close @ b)).sum()/(q*m).sum())
-        out["gain"] = (
-            np.eye(n) - S @ (Q - np.outer(q, q)/(q*m).sum())) @ close
+        # Estimate: g m + C M b or, the same in exact arithmetic, b - S M b.
+        # A line takes the form with the smaller variance: with a stated
+        # error that is larger by many orders (an unknown total) the other
+        # one has no digits.
+        share = q/(q*m).sum()
+        M = Q - np.outer(q, share)
+        own = np.diag(S) <= np.diag(C)
+        out["gain"] = np.where(own[:, None], np.eye(n) - S @ M,
+                               np.outer(m, share) + C @ M) @ close
     estimate = close @ (out["gain"] @ b)
-    estimate[(s > 0) & (abs(estimate) <= 1e-12*abs(b).max())] = 0
+    # Zero but for rounding is judged by the terms of this total: others may
+    # be larger by many orders.
+    none = (s > 0) & (abs(estimate)
+                      <= 1e-14*(abs(close) @ (abs(out["gain"]) @ abs(b))))
+    lost = np.flatnonzero(
+        none & (abs(b) > np.maximum(s, 1e-10*B.of(abs(z)))))
+    if lost.size:
+        raise IGRASInputError(
+            f"the total of {_line(lost[0], nr)} is lost in the rounding of "
+            "much larger totals: state a smaller standard error for it")
+    estimate[none] = 0
     return dict(out, estimate=estimate)
 
 
@@ -790,14 +895,32 @@ def _interval(x, se, level):
 
 # ---- Inputs, order of the steps and result -------------------------------
 
+def _denoised(x, prior):
+    """The first-stage fit without rounding noise.
+
+    A cell of at most 1e-12 of the largest one is zero, unless its known
+    value (prior) is itself that small.
+    """
+    x = x.copy()
+    none = 1e-12*abs(x).max()
+    noise = abs(x) <= none
+    if prior is not None:
+        noise &= np.isnan(prior) | (prior == 0) | (abs(prior) > none)
+    x[noise] = 0
+    return x
+
+
 def _numbers(x, n, name):
     try:
-        v = np.asarray(x, dtype=float).ravel()
-    except (TypeError, ValueError):
+        v = _real_array(x)
+    except (TypeError, ValueError, OverflowError):
         v = np.zeros(0)
+    # In a matrix with several rows and columns the order would decide.
+    if sum(k > 1 for k in v.shape) > 1:
+        raise IGRASInputError(f"{name} must be a vector, not a matrix")
     if x is None or v.size != n or not np.isfinite(v).all():
         raise IGRASInputError(f"{name} must hold {n} finite numbers")
-    return v.copy()
+    return v.ravel().copy()
 
 
 def _stated(x, n, name):
@@ -809,6 +932,9 @@ def _stated(x, n, name):
     v = _numbers(x, n, name)
     if (v < 0).any():
         raise IGRASInputError(f"{name} must not be negative")
+    # Their squares have to be numbers.
+    if np.any((v > 0) & ((v < 1e-100) | (v > 1e100))):
+        raise IGRASInputError(f"{name} must be 0 or between 1e-100 and 1e+100")
     return v
 
 
@@ -816,8 +942,9 @@ def _table(x, shape, name, complete=True):
     if x is None and not complete:
         return np.full(shape, np.nan)
     try:
-        v = np.array(x, dtype=float)
-    except (TypeError, ValueError):
+        # None is a missing cell.
+        v = _real_array(x, open_ends=True).copy()
+    except (TypeError, ValueError, OverflowError):
         v = np.zeros(0)
     if (v.shape != shape or np.isinf(v).any()
             or (complete and np.isnan(v).any())):
@@ -832,8 +959,8 @@ def _selection(sub, k, cells):
     if not k:
         return np.zeros((0, cells))
     try:
-        v = np.atleast_2d(np.array(sub, dtype=float))
-    except (TypeError, ValueError):
+        v = np.atleast_2d(_real_array(sub))
+    except (TypeError, ValueError, OverflowError):
         v = np.zeros((0, 0))
     if (v.shape != (k, cells) or not np.isin(v, (0, 1)).all()
             or not v.any(1).all()):
@@ -847,7 +974,12 @@ def _older(ival, a_row, a_col, history, b, seed_fit, bounds_of, solver,
            hooked, impute, update, zero_diagonal, tol, it, B):
     """Step 1. seed_fit(r, c, hook) is the TMPinvi call of version 1.0."""
     nr, shape = B.nr, (B.nr, B.nc)
-    zero = "exact" if zero_diagonal == "exact" else False
+    exact = isinstance(zero_diagonal, str) and zero_diagonal == "exact"
+    zero = "exact" if exact else False
+    # The same values as in version 1.0: a number counts, 0 is False.
+    if not exact and (not isinstance(zero_diagonal, (Real, np.bool_))
+                      or zero_diagonal != zero_diagonal):
+        raise IGRASInputError("zero_diagonal must be True, False or 'exact'")
     prior = _table(ival, shape, "ival", complete=False)
     if not impute and np.isnan(prior).any():
         raise IGRASInputError(
@@ -863,8 +995,12 @@ def _older(ival, a_row, a_col, history, b, seed_fit, bounds_of, solver,
                             _numbers(a_col, B.nc, "a_col")))
     if history is None:
         history = []
-    elif isinstance(history, np.ndarray) and history.ndim == 2:
+    elif getattr(history, "ndim", 0) == 2:
         history = [history]
+    try:
+        history = list(history)
+    except TypeError:
+        raise IGRASInputError("history must be a list of matrices") from None
     history = [_table(x, shape, f"history[{k}]")
                for k, x in enumerate(history)]
     route = ("complete" if not miss.any() else
@@ -900,9 +1036,7 @@ def _older(ival, a_row, a_col, history, b, seed_fit, bounds_of, solver,
         fit = seed_fit(r[:nr], r[nr:], hook)
         if np.any(fit.replaced):
             raise IGRASInputError("cannot balance a fit with replaced cells")
-        # Rounding noise of the fit in cells that are zero there.
-        Z = fit.x.copy()
-        Z[abs(Z) <= 1e-12*abs(Z).max()] = 0
+        Z = _denoised(fit.x, out["prior"])
         note = ("the missing cells were filled in by TMPinvi from the "
                 f"{'older' if given else 'new'} totals "
                 f"{'(rescaled to their mean) ' if rescaled else ''}"
@@ -912,7 +1046,7 @@ def _older(ival, a_row, a_col, history, b, seed_fit, bounds_of, solver,
             out["notes"].append("the earlier tables were not used: they need "
                                 "a_row and a_col")
         return dict(out, fit=fit, Z=Z, limits=limits)
-    if solver or (zero_diagonal is not False and zero_diagonal != "exact"):
+    if solver or (not exact and zero_diagonal):
         raise IGRASInputError(
             "TMPinvi is not used here: remove its options, the hooks and "
             "zero_diagonal=True")
@@ -926,7 +1060,8 @@ def _older(ival, a_row, a_col, history, b, seed_fit, bounds_of, solver,
         a, out["Z"] = sums, prior.copy()
     if history:
         try:
-            G = _update(history[-1], a[:nr], a[nr:], tol, it)
+            G = _update(history[-1], a[:nr], a[nr:], tol, it,
+                        B.of(np.where(miss, 0, abs(prior)).ravel()))
         except (ValueError, ArithmeticError, RuntimeError) as e:
             raise IGRASInputError(
                 "the last earlier table cannot be updated to the older "
@@ -950,7 +1085,8 @@ def _newer(old, b, s, b_sub, s_sub, L, reports, conflict, level, update, tol,
     z = np.where(fixed, 0, old["Z"].ravel())
     net = b - B.of(offset)
     total = _totals(z, net, s, learned and learned["tau2"],
-                    learned and learned["phi"], conflict, tol, B)
+                    learned and learned["phi"], conflict, tol, B,
+                    np.maximum(np.maximum(1, abs(b)), B.of(abs(offset))))
     target = b + (total["estimate"] - net)
     plus, minus = B.of((z > 0)*1.0) > 0, B.of((z < 0)*1.0) > 0
     bad = np.flatnonzero((plus & ~minus & (total["estimate"] <= 0))
@@ -1049,6 +1185,8 @@ def _reconcile(b_row, b_col, ival, seed_fit, bounds_of, solver, hooked,
             or not 0 < level < 1):
         raise IGRASInputError("level must be a number between 0 and 1")
     nr, nc = np.size(b_row), np.size(b_col)
+    if not nr or not nc:
+        raise IGRASInputError("b_row and b_col must not be empty")
     B = _Sums(nr, nc)
     b = np.concatenate((_numbers(b_row, nr, "b_row"),
                         _numbers(b_col, nc, "b_col")))

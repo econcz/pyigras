@@ -11,7 +11,7 @@ import numpy as np
 from tmpinvi import tmpinvi
 
 from .balance import IGRASInputError, _array, _targets, gras
-from .reconcile import _reconcile
+from .reconcile import _denoised, _reconcile
 
 
 class IGRASResult:
@@ -480,9 +480,7 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
                   update=update, zero_diagonal=zero_diagonal, **options)
     if np.any(fit.replaced):
         raise IGRASInputError("cannot balance a fit with replaced cells")
-    # Rounding noise of the fit in cells that are zero there.
-    seed = fit.x.copy()
-    seed[abs(seed) <= 1e-12*abs(seed).max()] = 0
+    seed = _denoised(fit.x, prior)
     result = gras(seed, r, c, gras_tolerance, gras_iterations,
                   bounds=limits,
                   zero_diagonal="exact" if zero_diagonal == "exact"
