@@ -4,7 +4,7 @@
 
 The second stage can be used on its own ("pure GRAS"): a complete table, e.g. last year's accounts, is rebalanced to new totals without the imputation (`gras()` or `igras(..., impute=False)`).
 
-Version 2.0 also works with uncertain data. The new totals may have standard errors and may disagree, sums of some cells (*subtotals*) may be known, and tables of earlier years show how much such tables change. iGRAS reconciles this information, updates the table and, if earlier tables are given, returns a standard error and an interval for every cell, total and subtotal ([Uncertain Totals, Subtotals and Standard Errors](#uncertain-totals-subtotals-and-standard-errors)). Calls written for version 1.0 return the same results as before.
+Version 2.0 also works with uncertain data. The new totals may have standard errors and may disagree, sums of some cells (*subtotals*) may be known, and tables of earlier years show how much such tables change. iGRAS reconciles this information, updates the table and, if earlier tables are given, returns a standard error and an interval for every cell, total and subtotal ([Uncertain Totals, Subtotals and Standard Errors](#uncertain-totals-subtotals-and-standard-errors)). Calls written for version 1.0 return the same tables as before, up to rounding.
 
 GRAS is described in Temurshoev, Miller and Bouwmeester (2013) and the first-stage estimator in Bolotov (2025), see [Bibliography](#bibliography). Changes between versions are listed in [CHANGELOG.md](https://github.com/econcz/pyigras/blob/main/CHANGELOG.md).
 
@@ -185,7 +185,7 @@ The test is made at the start (sweep 0) and after every completed sweep, on unro
 
 ### Rounding Safeguards
 
-An exactly balanced line keeps the factor one. A sole free nonzero cell receives the residual target directly, and two opposite cells at zero net share one scaled geometric mean. Negative targets use the reciprocal factor so that opposite totals are treated alike. For subnormal cells or a stalled table, GRAS can resolve successive single-cell lines directly; this shortcut is accepted only if all signs and both sets of totals match exactly. Large sums and ratios use scaled arithmetic.
+An exactly balanced line keeps the factor one. A sole free nonzero cell receives the residual target directly, and two opposite cells at zero net share one scaled geometric mean. Negative targets use the reciprocal factor so that opposite totals are treated alike. For subnormal cells or a stalled table, GRAS can resolve successive single-cell lines directly; this shortcut is accepted only if all signs and both sets of totals match exactly. Large sums and ratios use scaled arithmetic. Values of the first stage of at most `1e-12` times its largest cell are rounding noise and are set to zero before the second stage, because their sign could otherwise decide whether a call is solved.
 
 ### Pure GRAS
 
@@ -216,7 +216,7 @@ Pure GRAS is appropriate when a complete and trusted seed is available and only 
 
 ## Uncertain Totals, Subtotals and Standard Errors
 
-This section describes the additions of version 2.0. They start only if one of the arguments `a_row`, `a_col`, `se_row`, `se_col`, `b_sub`, `se_sub`, `sub` or `history` is given, or with `conflict="rescale"`. All other calls run the code of version 1.0 and return the same results.
+This section describes the additions of version 2.0. They start only if one of the arguments `a_row`, `a_col`, `se_row`, `se_col`, `b_sub`, `se_sub`, `sub` or `history` is given, or with `conflict="rescale"`. All other calls run the code of version 1.0 and return the same tables up to rounding.
 
 ### What Is New in Plain Terms
 
@@ -953,7 +953,7 @@ With the arguments of version 2.0:
 
 ## What's New in 2.0.0
 
-Version 2.0.0 adds uncertain data and standard errors. Calls written for version 1.0 run the same code as before and return the same results.
+Version 2.0.0 adds uncertain data and standard errors. Calls written for version 1.0 return the same tables as before, up to rounding.
 
 - **Standard errors of the totals** (`se_row`, `se_col`). The totals may disagree and are reconciled before the update.
 - **Subtotals** (`b_sub`, `se_sub`, `sub`). Known sums of any cells, exact or with standard errors. With `reports="huber"` (default) a subtotal that does not fit loses weight; with `reports="gls"` the stated errors are taken literally.
@@ -961,6 +961,7 @@ Version 2.0.0 adds uncertain data and standard errors. Calls written for version
 - **Totals of the older table** (`a_row`, `a_col`). Together with earlier tables, the missing cells of the older table are completed to its own totals.
 - **`conflict="rescale"`** moves exact totals that disagree to their mean.
 - **Bounds** are imposed, not only checked, if one of the new arguments is used.
+- **Rounding noise of the first stage.** Values of at most `1e-12` times the largest cell of the first-stage table are now set to zero, also in calls written for version 1.0. Before, their sign could decide whether a call was solved or stopped with an error.
 - **Documentation.** A chapter on the new method with formulas and advice, Example 9, new messages and limitations, and a longer bibliography.
 
 ## Citing

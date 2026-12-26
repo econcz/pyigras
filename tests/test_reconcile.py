@@ -1,6 +1,6 @@
 """Version 2.0: older totals, uncertain totals, subtotals, standard errors.
 
-``cases.csv`` is shared by all ports: inputs and results of 27 calls made
+``cases.csv`` is shared by all ports: inputs and results of 28 calls made
 with the R package, one value per line (k: earlier table, i: row,
 j: column).
 """
@@ -68,7 +68,7 @@ class Reconcile(unittest.TestCase):
                                  tol*max(abs(b[k]).max(), 1e-3), name)
 
     def test_saved_cases(self):
-        self.assertEqual(len(self.saved), 27)
+        self.assertEqual(len(self.saved), 28)
         for case, (args, out) in self.saved.items():
             with self.subTest(case=case):
                 f = igras(**args)
@@ -95,6 +95,13 @@ class Reconcile(unittest.TestCase):
         f, g = igras(**args), igras(**args, reports="gls", level=.5)
         np.testing.assert_array_equal(f.x, g.x)
         self.assertIsNone(g.reconcile)
+
+    def test_rounding_noise_of_the_first_stage(self):
+        # Before, its sign decided whether this call was solved.
+        args, _ = self.saved["version1_rounding_noise"]
+        f = igras(**args)
+        np.testing.assert_array_equal(f.x_seed == 0, args["ival"] == 0)
+        np.testing.assert_array_equal(f.x == 0, args["ival"] == 0)
 
     def test_signs_zeros_and_exact_information(self):
         for case in ("negative_cells", "empty_lines", "zero_diagonal",

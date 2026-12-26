@@ -231,7 +231,7 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
     much such tables change in one step; with them, every cell gets a standard
     error and an interval. This code runs only if one of these arguments is
     given, or with ``conflict="rescale"``. All other calls run the code of
-    version 1.0 and return the same results.
+    version 1.0 and return the same tables up to rounding.
 
     **The four steps.** Tables are written as vectors of their cells, row by
     row. The matrix B adds up the cells to the row and column totals, the
@@ -386,7 +386,7 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
         if not isinstance(value, str) or value not in allowed:
             raise IGRASInputError(
                 f"{name} must be '{allowed[0]}' or '{allowed[1]}'")
-    # Without a new argument the code of version 1.0 runs unchanged.
+    # Without a new argument the code of version 1.0 runs.
     extended = conflict == "rescale" or any(
         v is not None for v in (a_row, a_col, se_row, se_col, b_sub, se_sub,
                                 sub, history))
@@ -446,11 +446,14 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
                   update=update, zero_diagonal=zero_diagonal, **options)
     if np.any(fit.replaced):
         raise IGRASInputError("cannot balance a fit with replaced cells")
-    result = gras(fit.x, r, c, gras_tolerance, gras_iterations,
+    # Rounding noise of the fit in cells that are zero there.
+    seed = fit.x.copy()
+    seed[abs(seed) <= 1e-12*abs(seed).max()] = 0
+    result = gras(seed, r, c, gras_tolerance, gras_iterations,
                   bounds=limits,
                   zero_diagonal="exact" if zero_diagonal == "exact"
                   else False)
     data = result.x.copy()
     if update and prior is not None:
         np.copyto(data, prior, where=~np.isnan(prior))
-    return IGRASResult(fit, result, data)
+    return IGRASResult(fit, result, data, seed)
