@@ -290,6 +290,16 @@ class Reconcile(unittest.TestCase):
                      "subtotals", "weight"):
             self.assertIn(part, text)
 
+    def test_printed_text_is_the_same_in_all_packages(self):
+        f = igras(**self.saved["gross_error_huber"][0])
+        self.assertEqual(str(f.reconcile).split("\n"), [
+            "iGRAS: older table completed with an earlier table",
+            "Totals: reconciled, largest change 0.748 stated standard errors",
+            "Subtotals: 3 (huber), largest change 13.3 stated standard "
+            "errors, smallest weight 0.101",
+            "Learned from 3 earlier updates: tau 0.0602, 0.0147; phi 0.125; "
+            "variance 0.0796|x| + 0.00529 x^2"])
+
 
 if __name__ == "__main__":
     unittest.main()
