@@ -1,0 +1,255 @@
+"""Version 2.0: older totals, uncertain totals, subtotals, standard errors.
+
+``cases.csv`` is shared by all ports: inputs and results of 19 calls made
+with the R package, one value per line (k: earlier table, i: row,
+j: column).
+"""
+import csv
+import unittest
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+
+from igras import IGRASInputError, Reconciliation, igras
+from igras.reconcile import (_Covariance, _limited, _standard_errors,
+                             _subtotals, _Sums, _totals, _update)
+
+FLAGS = {"gls": {"reports": "gls"}, "rescale": {"conflict": "rescale"},
+         "no_impute": {"impute": False},
+         "exact_diagonal": {"zero_diagonal": "exact"},
+         "tmpinvi_r1_alpha1": {"r": 1, "alpha": 1}}
+
+
+def _read():
+    lines = defaultdict(lambda: defaultdict(list))
+    with open(Path(__file__).with_name("cases.csv"), newline="") as f:
+        for d in csv.DictReader(f):
+            lines[d["case"]][d["name"]].append(
+                (int(d["k"]), int(d["i"]) - 1, int(d["j"]) - 1,
+                 float(d["value"])))
+
+    def table(z):
+        m = np.full([max(t[k] for t in z) + 1 for k in (1, 2)], np.nan)
+        for _, i, j, v in z:
+            m[i, j] = v
+        return m
+
+    saved = {}
+    for case, names in lines.items():
+        args, out = dict(gras_tolerance=1e-12, gras_iterations=20000), {}
+        for name, z in names.items():
+            if name.startswith("out_"):
+                out[name[4:]] = table(z)
+            elif name in FLAGS:
+                args.update(FLAGS[name])
+            elif name == "history":
+                args[name] = [table([t for t in z if t[0] == k])
+                              for k in sorted({t[0] for t in z})]
+            elif name == "level":
+                args[name] = z[0][3]
+            elif name in ("ival", "sub", "bounds"):
+                args[name] = table(z)
+            else:
+                args[name] = table(z).ravel()
+        saved[case] = args, out
+    return saved
+
+
+class Reconcile(unittest.TestCase):
+    saved = _read()
+
+    def near(self, a, b, tol=1e-9, name=""):
+        a, b = np.ravel(np.asarray(a, float)), np.ravel(np.asarray(b, float))
+        np.testing.assert_array_equal(np.isnan(a), np.isnan(b), name)
+        k = ~np.isnan(b)
+        if k.any():
+            self.assertLessEqual(abs(a - b)[k].max(),
+                                 tol*max(abs(b[k]).max(), 1e-3), name)
+
+    def test_saved_cases(self):
+        self.assertEqual(len(self.saved), 19)
+        for case, (args, out) in self.saved.items():
+            with self.subTest(case=case):
+                f = igras(**args)
+                if case.startswith("version1"):
+                    self.assertIsNone(f.reconcile)
+                    self.assertIsNone(f.se)
+                else:
+                    self.assertIsInstance(f.reconcile, Reconciliation)
+                for name, v in out.items():
+                    if name in ("x", "se", "lower", "upper"):
+                        self.near(getattr(f, name), v, name=name)
+                    elif name == "seed":
+                        self.near(f.x_seed, v, name=name)
+                    elif "_" in name:
+                        part, field = name.split("_")
+                        self.near(getattr(f.reconcile, part)[field], v, 1e-8,
+                                  name)
+                    else:
+                        self.near(getattr(f.reconcile, name), v, 1e-8, name)
+
+    def test_version_1_calls(self):
+        args, _ = self.saved["version1_tmpinvi"]
+        f, g = igras(**args), igras(**args, reports="gls", level=.5)
+        np.testing.assert_array_equal(f.x, g.x)
+        self.assertIsNone(g.reconcile)
+
+    def test_signs_zeros_and_exact_information(self):
+        for case in ("negative_cells", "empty_lines", "zero_diagonal",
+                     "cell_limit"):
+            f = igras(**self.saved[case][0])
+            np.testing.assert_array_equal(np.sign(f.x), np.sign(f.x_seed))
+        a = self.saved["exact_subtotals"][0]
+        f = igras(**a)
+        self.near(f.x.sum(1), a["b_row"], 1e-10)
+        self.near(f.x.sum(0), a["b_col"], 1e-10)
+        self.near(a["sub"] @ f.x.ravel(), a["b_sub"], 1e-10)
+        a = self.saved["exact_totals"][0]
+        more = self.saved["user_bounds"][0]
+        f = igras(**a, **{n: more[n] for n in ("b_sub", "se_sub", "sub")})
+        self.near(f.x.sum(1), a["b_row"], 1e-10)
+        np.testing.assert_array_equal(f.reconcile.rows["se"], 0)
+
+    def test_order_and_units(self):
+        a = self.saved["gross_error_huber"][0]
+        f, p, q = igras(**a), [2, 0, 3, 1], [4, 1, 0, 3, 2]
+        b = dict(a, ival=a["ival"][np.ix_(p, q)],
+                 history=[x[np.ix_(p, q)] for x in a["history"]],
+                 sub=a["sub"][:, np.arange(20).reshape(4, 5)[
+                     np.ix_(p, q)].ravel()])
+        b.update({n: a[n][p] for n in ("b_row", "se_row", "a_row")})
+        b.update({n: a[n][q] for n in ("b_col", "se_col", "a_col")})
+        g = igras(**b)
+        self.near(g.x, f.x[np.ix_(p, q)])
+        self.near(g.se, f.se[np.ix_(p, q)])
+        b = dict(a, history=[1000*x for x in a["history"]])
+        b.update({n: 1000*a[n] for n in (
+            "ival", "b_row", "b_col", "se_row", "se_col", "a_row", "a_col",
+            "b_sub", "se_sub")})
+        g = igras(**b)
+        self.near(g.x/1000, f.x)
+        self.near(g.se/1000, f.se)
+
+    def test_information_never_increases_a_standard_error(self):
+        # Only if the standard errors use the variance law of the weights.
+        rng, B = np.random.default_rng(4), _Sums(5, 4)
+        for _ in range(20):
+            z = rng.exponential(size=20)*rng.choice([1, 1, 1, -1], 20)
+            b = B.of(z) + rng.normal(0, .05, 9)
+            total = _totals(z, b, np.full(9, .05), np.array([.01, .02]), .1,
+                            "error", 1e-10, B)
+            t = total["estimate"]
+            y = _update(z.reshape(5, 4), t[:5], t[5:], 1e-12, 20000).ravel()
+            cov, om = _Covariance(abs(y), total, B), .1*abs(y)
+            L = (rng.random((3, 20)) < .3)*1.0
+            L[:, 0] = 1
+            last = None
+            for m in range(4):
+                M = L[:m]
+                _, _, K, s1, _ = _subtotals(
+                    y, om, lambda v: cov.times(om, v), M,
+                    M @ y + rng.normal(0, .1, m), np.full(m, .1),
+                    np.full(20, -np.inf), np.full(20, np.inf), "gls")
+                now = _standard_errors(om, cov, None, M, K, s1, total["S"], B)
+                if last is not None:
+                    self.assertTrue((now[0] <= last[0] + 1e-9).all())
+                    self.assertTrue((now[1] <= last[1] + 1e-9).all())
+                last = now
+
+    def test_huber_weights_have_one_solution(self):
+        rng, B = np.random.default_rng(5), _Sums(5, 4)
+        z = rng.exponential(size=20)
+        total = _totals(z, B.of(z), np.full(9, .05), np.array([.01, .02]), .1,
+                        "error", 1e-10, B)
+        cov, om = _Covariance(z, total, B), .1*z
+        L = (rng.random((4, 20)) < .4)*1.0
+        b = L @ z*[1, 1.6, .5, 1.02]
+        s = .05*b
+
+        def fit(start=None):
+            return _subtotals(z, om, lambda v: cov.times(om, v), L, b, s,
+                              1e-4*z, np.full(20, np.inf), "huber", start)
+
+        x, _, _, s1, _ = fit()
+        self.assertTrue((s1 > s**2).any())
+        self.near(s**2/s1, np.minimum(1, 1.345*s/abs(b - L @ x)), 1e-5)
+        for _ in range(5):
+            self.near(fit(s**2*np.exp(rng.uniform(0, 4, 4)))[0], x, 1e-5)
+
+    def test_limits_give_the_nearest_point(self):
+        rng = np.random.default_rng(6)
+        lo, hi = np.full(8, -.3), np.full(8, .4)
+        for _ in range(30):
+            A = rng.normal(size=(8, 8))
+            V, x0 = A.T @ A, rng.normal(size=8)
+            x, held = _limited(x0, lo, hi, np.full(8, 1e-12),
+                               lambda p: V[:, p])
+            self.assertTrue(((x >= lo - 1e-9) & (x <= hi + 1e-9)).all())
+            # x = x0 + V nu: nu > 0 at lower, < 0 at upper limits, else 0
+            nu = np.linalg.solve(V, x - x0)
+            free = np.setdiff1d(np.arange(8), held)
+            self.assertLessEqual(abs(nu[free]).max(initial=0),
+                                 1e-6*max(abs(nu).max(), 1))
+            self.assertTrue((nu[held]*np.where(x[held] < 0, 1, -1) > 0).all())
+        V = np.array([[1., -1], [-1, 1]])
+        with self.assertRaisesRegex(IGRASInputError, "no table meets"):
+            _limited(np.zeros(2), np.ones(2), np.full(2, 2.),
+                     np.full(2, 1e-12), lambda p: V[:, p])
+
+    def test_wrong_inputs(self):
+        a = self.saved["gross_error_huber"][0]
+        first = a["history"][0]
+        for message, new in (
+                ("subtotals need b_sub", {"sub": None}),
+                ("at least one earlier table",
+                 {"history": None, "r": 1, "alpha": 1}),
+                ("inconsistent grand totals", {"se_row": 0, "se_col": 0}),
+                ("se_sub must not be negative", {"se_sub": -1}),
+                ("one row per subtotal", {"sub": a["sub"][:, 1:]}),
+                ("level must be a number between 0 and 1", {"level": 95}),
+                (r"history\[0\] must be a complete", {"history": [first[1:]]}),
+                ("TMPinvi is not used here", {"alpha": 1}),
+                ("a_col must hold 5 finite numbers", {"a_col": None}),
+                ("cannot be updated to the older", {"a_row": 1.01*a["a_row"]}),
+                ("must have the same sign",
+                 {"b_row": -a["b_row"], "b_col": -a["b_col"]}),
+                ("must be complete", {"impute": False}),
+                ("bounds contradict the sign", {"bounds": (None, 0)}),
+                ("update=True needs missing cells",
+                 {"ival": a["history"][2], "a_row": None, "a_col": None,
+                  "update": True}),
+                ("reports must be", {"reports": "student"}),
+                ("conflict must be", {"conflict": "ignore"})):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(IGRASInputError, message):
+                    igras(**{**a, **new})
+
+    def test_older_totals_of_a_complete_table(self):
+        a = self.saved["noisy_totals"][0]
+        r, c = a["ival"].sum(1), a["ival"].sum(0)
+        np.testing.assert_array_equal(igras(**a).x,
+                                      igras(**a, a_row=r, a_col=c).x)
+        with self.assertRaisesRegex(IGRASInputError, "its sums differ"):
+            igras(**a, a_row=1.1*r, a_col=c)
+
+    def test_a_cell_given_by_a_total_takes_its_sign(self):
+        history = self.saved["missing_cells"][0]["history"]
+        A = history[2].copy()
+        A[1, 2] *= -1
+        ival = A.copy()
+        ival[1, 2] = np.nan
+        f = igras(A.sum(1), A.sum(0), ival, a_row=A.sum(1), a_col=A.sum(0),
+                  history=history)
+        self.near(f.x_seed, A, 1e-10)
+
+    def test_summary(self):
+        f = igras(**self.saved["one_earlier_table"][0])
+        text = f.summary(display=False)
+        for part in ("Learned from 1 earlier update", "instead of 3",
+                     "subtotals", "weight"):
+            self.assertIn(part, text)
+
+
+if __name__ == "__main__":
+    unittest.main()

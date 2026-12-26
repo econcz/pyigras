@@ -5,6 +5,8 @@ gras() balances a complete table directly.
 """
 from .balance import GRASResult, IGRASInputError, gras
 from .estimator import IGRASResult, igras
+from .reconcile import Reconciliation
 
-__version__ = "1.0.2"
-__all__ = ["igras", "gras", "IGRASResult", "GRASResult", "IGRASInputError"]
+__version__ = "2.0.0"
+__all__ = ["igras", "gras", "IGRASResult", "GRASResult", "Reconciliation",
+           "IGRASInputError"]
