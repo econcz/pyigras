@@ -328,9 +328,9 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
       if the two grand totals disagree.
     - **Cells at a limit** have no standard error and no interval.
     - **Earlier tables** must be complete, have the same rows and columns and
-      be equally spaced in time. If the last one predicts the older table
-      exactly, *a* = *b* = 0, and the standard errors contain only the errors
-      of the totals and subtotals.
+      be equally spaced in time. If none of the earlier updates has an error,
+      *a* = *b* = 0, and the standard errors contain only the errors of the
+      totals and subtotals.
     - **Signs and zeros** are those of the older table and do not change.
     - **Small units.** The tolerance of GRAS is relative to at least 1. Tables
       whose cells are far below 1 need larger units or a smaller

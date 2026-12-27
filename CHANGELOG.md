@@ -10,10 +10,15 @@ Version 2.0.2 corrects errors that further tests of version 2.0.0 have found. Th
 ### Fixed
 
 - Very small numbers beside very large ones. Known cells, uncertain totals and totals of earlier tables below about `1e-12` times the largest one were set to zero, or the call stopped with an error. Every number is now judged by the size of its own cell, row or column. For known cells this also concerns calls without the new arguments.
+- Subtotals and totals with very small standard errors. If they depended on each other, their weights could be wrong, or the call stopped with a message about a contradiction although there was a solution. The same happened if a bound lay beside a very precise subtotal. Step 4 is now calculated from the single errors and not from their covariance matrix, which keeps errors apart that differ by many orders of size.
+- Bounds that contradict exact totals by less than about one millionth of the cell. The cell was moved to the bound, and the total was missed without a message. Now the call stops, unless the difference is only rounding.
+- An older table without known cells. The size of the update errors (`phi`) was set to its lower limit, so that uncertain subtotals had hardly any weight. It now comes from the latest update between two earlier tables. If there is none, calls that need it stop with a message.
 - Missing cells of the older table. In rare cases the search for them stopped with an error although there was a solution, or it needed hundreds of steps. A new algorithm solves these cases.
 - Rounded totals of the older table (`a_row`, `a_col`). If the missing cells form separate groups, a small rounding difference within a group stopped the call with a message about a changed sign. The difference is now spread over the group. As before, `a_row` and `a_col` must have the same sum.
 - Several totals with very large standard errors (unknown totals): their estimates lost digits.
 - A cell that fills its row and its column almost alone no longer counts for the variance law (`a`, `b`): its update error is only rounding noise.
+- Standard errors of tables whose totals differ by many orders of size: shares of a total below `1e-10` were cut off.
+- A `level` next to 1 gave infinite intervals.
 - A matrix in place of a vector of totals, empty totals, and standard errors that are neither 0 nor between `1e-100` and `1e100` give a clear message.
 - A wrong value of `update` together with a new argument is an error.
 - Complex numbers and numbers written as text were accepted. Both are errors now.
@@ -21,7 +26,7 @@ Version 2.0.2 corrects errors that further tests of version 2.0.0 have found. Th
 ### Added
 
 - Documentation: all rules of the method in detail, among them those that were missing: which totals count for their growth (only those that are positive in both years), how the variance law is fitted, and the smallest size of a cell.
-- Tests: 69 more calls with saved results, the balancing alone, and unusual inputs.
+- Tests: 88 more calls with saved results, the balancing alone, and unusual inputs.
 
 ## [2.0.0] – 2026-12-26
 
