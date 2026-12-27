@@ -213,7 +213,7 @@ def _update(x, r, c, tol, it, size=0):
         return gras(x, total[:nr], total[nr:], tol, it).x
 
 
-def _nonnegative(q, u, sg, d, N, B, slack):
+def _nonnegative(q, u, sg, d, N, B, whole):
     """min sum (z - q)^2 / (2u) subject to B(sg z) = d and z >= 0.
 
     The cells are z = max(y, 0) with y - q = u sg (m[i] + m[j]), one
@@ -223,12 +223,13 @@ def _nonnegative(q, u, sg, d, N, B, slack):
     larger by many orders. N: separate blocks of missing cells, see
     _parts(); in each of them the totals d of the rows and of the columns
     agree. The gap of a line is compared with its size: a small line must
-    not be lost beside a large one. slack: what a line may miss because its
-    total or its known cells are rounded.
+    not be lost beside a large one. whole: size of the lines with their
+    known cells; a line may miss 1e-6 of it, because its total or its known
+    cells are rounded.
     """
     nr = B.nr
     line, size = N.any(1), np.maximum(abs(d), B.of(q))
-    limit = np.maximum(1e-8*size.max(), slack)
+    limit = np.maximum(1e-8*size.max(), 1e-6*whole)
 
     def even(v, M):
         # Takes the difference between the rows and the columns of each part
@@ -302,10 +303,13 @@ def _nonnegative(q, u, sg, d, N, B, slack):
             "the missing cells cannot meet the totals a_row and a_col with "
             "the signs of the last earlier table; supply a cell that changed "
             "its sign")
-    # Rounding noise in cells that are zero: small beside the values that the
-    # cell has passed through and beside both of its lines.
-    lines = np.minimum(size[:nr, None], size[None, nr:]).ravel()
-    return np.where(best > np.minimum(1e-10*terms, 1e-12*lines), best, 0)
+    # Rounding noise in cells that are zero: small beside both of their lines
+    # (with the known cells) and beside the start value of the cell or the
+    # values that it has passed through.
+    whole = np.maximum(whole, size)
+    lines = np.minimum(whole[:nr, None], whole[None, nr:]).ravel()
+    none = np.minimum(np.maximum(1e-10*terms, 1e-6*q), 1e-12*lines)
+    return np.where(best > none, best, 0)
 
 
 def _complete(A, miss, G, r, c, B):
@@ -360,8 +364,7 @@ def _complete(A, miss, G, r, c, B):
             "a_row and a_col disagree with the known cells of ival")
     if miss.any():
         d = d - abs(d)*(N @ (gap/np.where(rest > 0, rest, 1)))
-        z = _nonnegative(q, u, sg.ravel(), np.where(full, 0, d), N, B,
-                         1e-6*size)
+        z = _nonnegative(q, u, sg.ravel(), np.where(full, 0, d), N, B, size)
         A = A + sg*z.reshape(A.shape)
     return A, u.reshape(A.shape), miss
 

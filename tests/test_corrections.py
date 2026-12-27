@@ -1,6 +1,6 @@
 """Corrections of version 2.0.2, and rules that ``cases.csv`` does not reach.
 
-``cases2.csv`` is shared by all ports: inputs and results of 67 calls made
+``cases2.csv`` is shared by all ports: inputs and results of 69 calls made
 with the R package, one value per line (k: earlier table, i: row,
 j: column).
 """
@@ -61,7 +61,7 @@ class Corrections(unittest.TestCase):
                                  tol*max(abs(b[k]).max(), 1e-3), name)
 
     def test_more_saved_cases(self):
-        self.assertEqual(len(self.saved), 67)
+        self.assertEqual(len(self.saved), 69)
         for case, (args, out) in self.saved.items():
             with self.subTest(case=case), warnings.catch_warnings():
                 # The first stage warns if the lines of a table differ by many
