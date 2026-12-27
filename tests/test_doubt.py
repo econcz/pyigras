@@ -1,7 +1,7 @@
 """Version 2.1: doubt, reports="bounded", the message about subtotals that do
 not fit, and intervals of the cells cut at the known sign.
 
-``cases3.csv`` is shared by all ports: inputs and results of 54 calls made
+``cases3.csv`` is shared by all ports: inputs and results of 71 calls made
 with the R package, one value per line (k: earlier table, i: row,
 j: column).
 """
@@ -18,10 +18,13 @@ from igras.reconcile import _covariance, _Sums, _totals
 
 
 def _named(f, text):
-    """The numbers of the subtotals in the note with this text, [0] without."""
+    """The numbers of the subtotals in the note with this text, [0] without.
+    A note has to name a subtotal: there is no subtotal 0.
+    """
     for note in f.reconcile.notes:
         if text in note:
-            k = re.search(r"(?:for subtotal |above 50%\): )([0-9, ]+)", note)
+            k = re.search(r"(?:for subtotal |above 50%\): )([1-9][0-9, ]*)",
+                          note)
             return [int(i) for i in k[1].split(",")]
     return [0]
 
@@ -56,7 +59,7 @@ class Doubt(unittest.TestCase):
             np.testing.assert_array_equal(getattr(f, name), getattr(g, name))
 
     def test_saved_cases_of_version_2_1(self):
-        self.assertEqual(len(self.saved), 54)
+        self.assertEqual(len(self.saved), 71)
         for case, (args, out) in self.saved.items():
             with self.subTest(case=case):
                 f = igras(**args)
@@ -155,7 +158,8 @@ class Doubt(unittest.TestCase):
     def test_wrong_values_are_explained(self):
         args = {k: v for k, v in self.saved["usual"][0].items()
                 if k not in ("doubt", "reports")}
-        for v in (np.nan, "yes", "0.02", [True, False], -.1, .6, (.1, .1, .1),
+        for v in (np.nan, "yes", "0.02", [True, False], -.1, .51,
+                  (.1, .1, .1),
                   [], {"a": .1}, (.1, None), np.inf, 1j):
             with self.subTest(doubt=v):
                 with self.assertRaisesRegex(
@@ -170,9 +174,21 @@ class Doubt(unittest.TestCase):
                 IGRASInputError, "more than 10 subtotals report the same sum"):
             _hand([410]*11, doubt=True)
         _hand([410]*10, doubt=True)
-        # Without a subtotal there is nothing to doubt.
-        self.assertIn("nothing was changed", " ".join(
-            igras(**self.saved["no_subtotal"][0]).reconcile.notes))
+        # ... also beside the reports of other sums
+        rows = [0]*11 + [1, 2]
+        args.update({k: args[k][rows] for k in ("sub", "b_sub", "se_sub")})
+        with self.assertRaisesRegex(
+                IGRASInputError, "more than 10 subtotals report the same sum"):
+            igras(**args, doubt=True)
+        # The largest share that is allowed
+        self.assertEqual(_hand(410, doubt=.5).reconcile.doubt, (.5, .5))
+        # Without an uncertain subtotal there is nothing to doubt.
+        for case in ("no_subtotal", "only_exact"):
+            with self.subTest(case=case):
+                args = {**self.saved[case][0], "doubt": (.05, 0)}
+                f = igras(**args).reconcile
+                self.assertIn("nothing was changed", " ".join(f.notes))
+                self.assertEqual(f.doubt, (.05, 0))
 
     def test_bounded_weights_solve_their_problem(self):
         # The force of a subtotal is at most min(1.345, 1.96 s sqrt(h))/s,

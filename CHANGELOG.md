@@ -13,7 +13,7 @@ Version 2.1.0 adds two options for subtotals that may be wrong, and a note that 
 - `reports="bounded"`: the pull of a subtotal that is more precise than the updated table is limited more strictly than with `reports="huber"`.
 - A note if the subtotals contradict the updated table more than all standard errors allow. It names the subtotal that is farthest from the table.
 - Documentation: the method of `doubt`, how to get standard errors from past revisions, and what the standard errors mean if the new table is several years away.
-- Tests: 54 more calls with saved results, and results calculated by hand.
+- Tests: 71 more calls with saved results, and results calculated by hand.
 
 ### Changed
 
