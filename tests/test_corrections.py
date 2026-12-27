@@ -1,6 +1,6 @@
 """Corrections of version 2.0.2, and rules that ``cases.csv`` does not reach.
 
-``cases2.csv`` is shared by all ports: inputs and results of 88 calls made
+``cases2.csv`` is shared by all ports: inputs and results of 97 calls made
 with the R package, one value per line (k: earlier table, i: row,
 j: column).
 """
@@ -61,7 +61,7 @@ class Corrections(unittest.TestCase):
                                  tol*max(abs(b[k]).max(), 1e-3), name)
 
     def test_more_saved_cases(self):
-        self.assertEqual(len(self.saved), 88)
+        self.assertEqual(len(self.saved), 97)
         for case, (args, out) in self.saved.items():
             with self.subTest(case=case), warnings.catch_warnings():
                 # The first stage warns if the lines of a table differ by many
@@ -107,6 +107,9 @@ class Corrections(unittest.TestCase):
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             run([[1000, -999.5]], [1], [1000, -999.5], .01)
+        # The warning names the line, here the first column.
+        with self.assertWarnsRegex(Warning, "column 1 misses its target"):
+            gras([[1e-20, 2e-20]], [3e-20], [4e-21, 2.6e-20])
         # Fixed cells do not count in the tolerance of their row and column.
         x = np.array([[1e6, 3, 4], [-1e6, 6, 5], [5.5, 7, 8]])
         r, c = [1e6 + 7.5, -1e6 + 11, 20.5], [6, 16, 17]
@@ -283,6 +286,35 @@ class Corrections(unittest.TestCase):
                  dict(bounds=limits((0, nan, 9), (10, nan, 31))))):
             with self.subTest(text=text):
                 self.assertIn(text, " ".join(run(**change).reconcile.notes))
+        # Three are enough, and a table of zeros has no errors to learn from.
+        q = run(history=[x, 1.02*x*by, x*by]).reconcile
+        self.assertEqual(q.updates, 3)
+        self.assertNotIn("instead of 3", " ".join(q.notes))
+        zero = np.zeros((2, 2))
+        q = igras([0, 0], [0, 0], zero, history=[zero]).reconcile
+        self.assertEqual(q.phi, 0)
+        self.assertEqual(list(q.notes), ["no earlier update can be judged: "
+                                         "no standard errors"])
+        # The first column is called column 1.
+        small = np.array([[1.0, 2], [3, 4]])
+        with self.assertRaisesRegex(IGRASInputError,
+                                    "column 1 cannot reach the total -1"):
+            igras([3, 3], [-1, 7], small, history=[small])
+        # Grand totals of zero have no sign to compare.
+        for row, col, y in (([1, -1], [2, -2], [[3, -1], [1, 2]]),
+                            ([2, 3], [3, 2], [[3, -1], [1, -3]])):
+            with self.assertRaisesRegex(
+                    IGRASInputError,
+                    "the grand totals of the older table and of the new "
+                    "totals must have the same sign"):
+                igras(row, col, y, se_row=.1, se_col=.1, history=[y])
+        # Totals that differ by less than the tolerance of GRAS are not
+        # rescaled.
+        for gap in (5e-9, 2e-8):
+            q = igras([4, 96], [4, 96 + gap], [[np.nan, 3], [3, 93]],
+                      conflict="rescale").reconcile
+            self.assertEqual("(rescaled to their mean)" in " ".join(q.notes),
+                             gap > 1e-8)
         only = [1, 1, 0, 1]
         y = x*np.array([[1], [1], [-1], [1]])
         gap = .5 - 1.1*y[2].sum()

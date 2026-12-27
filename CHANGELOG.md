@@ -26,7 +26,7 @@ Version 2.0.2 corrects errors that further tests of version 2.0.0 have found. Th
 ### Added
 
 - Documentation: all rules of the method in detail, among them those that were missing: which totals count for their growth (only those that are positive in both years), how the variance law is fitted, and the smallest size of a cell.
-- Tests: 88 more calls with saved results, the balancing alone, and unusual inputs.
+- Tests: 97 more calls with saved results, the balancing alone, and unusual inputs.
 
 ## [2.0.0] – 2026-12-26
 
