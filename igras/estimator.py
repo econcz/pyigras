@@ -11,6 +11,7 @@ import numpy as np
 from tmpinvi import tmpinvi
 
 from .balance import IGRASInputError, _array, _targets, gras
+from .doubt import _shares
 from .reconcile import _denoised, _reconcile
 
 
@@ -105,7 +106,7 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
           zero_diagonal=False, gras_tolerance=1e-10, gras_iterations=1000,
           impute=True, a_row=None, a_col=None, se_row=None, se_col=None,
           b_sub=None, se_sub=None, sub=None, history=None, reports="huber",
-          conflict="error", level=0.95, **options):
+          conflict="error", level=0.95, doubt=False, **options):
     """Impute a table with TMPinvi, then balance it with GRAS.
 
     Stage one calls ordinary ``tmpinvi`` once to estimate every cell of
@@ -175,15 +176,23 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
         Earlier complete tables with the same rows and columns, oldest
         first and equally spaced in time; the last one is one step before
         ``ival``. The last three are used.
-    reports : {"huber", "gls"}, default = "huber"
+    reports : {"huber", "gls", "bounded"}, default = "huber"
         Weights of the uncertain subtotals. With "huber" a subtotal that
         is far from the rest of the information loses weight; with "gls"
-        the stated standard errors are taken literally.
+        the stated standard errors are taken literally. "bounded" (version
+        2.1) also limits the pull of very precise subtotals.
     conflict : {"error", "rescale"}, default = "error"
         What to do if all totals are exact but their two sums differ. With
         "rescale" both sums are moved to their mean.
     level : float in (0, 1), default = 0.95
         Level of the intervals ``lower`` and ``upper``.
+    doubt : bool, or one or two numbers from 0 to 0.5, default = False
+        If True, the standard errors also cover the doubt whether a
+        subtotal or the updated table is wrong where the two are far apart
+        (version 2.1, see the notes); the table does not change. The prior
+        probabilities of a wrong report and of a wrong sum of the table
+        are 0.02 and 0.02. Two numbers replace them, one number replaces
+        both. 0 means that this figure is never wrong.
     **options
         Passed to ``tmpinvi`` (e.g. ``r``, ``alpha``, ``reduced``).
         Grouping (``i``, ``j``), slack margins, ``Z`` and ``symmetric``
@@ -279,9 +288,21 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
 
        With ``reports="huber"`` the variance ``u^2`` of a subtotal at the
        distance e from the final table is replaced by
-       ``u^2 max(1, |e| / (1.345 u))`` [3]_, so that its pull no longer grows
-       with the distance. With ``reports="gls"`` the stated standard errors are
-       taken literally. Exact subtotals are met exactly.
+       ``u^2 max(1, |e| / (k u))`` with ``k = 1.345`` [3]_, so that its pull no
+       longer grows with the distance. With ``reports="bounded"`` (version 2.1)
+       a subtotal that is more precise than the updated table has the smaller
+       constant ``k = min(1.345, 1.96 u sqrt(p))``, where p is its diagonal
+       element of ``P = (L V L' + U)^+``. The pull of a single subtotal then
+       grows only up to a distance of 1.96 joint standard errors of the report
+       and the updated table. With ``reports="gls"`` the stated standard errors
+       are taken literally. Exact subtotals are met exactly.
+
+       If the subtotals contradict the updated table more than all standard
+       errors allow, a note names the subtotal that is farthest from it. The
+       limit is ``d'P d > 3.84 r`` with ``d = c - L y`` and r independent
+       subtotals. The note cannot tell whether a subtotal or a total is wrong,
+       whether standard errors are too small, or whether the cells have really
+       changed.
 
     **Standard errors and intervals.** The error of an updated cell of size
     ``|y|`` has the variance ``a |y| + b |y|^2``. One pair a, b for all cells
@@ -290,17 +311,49 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
     The errors of the completed cells, of the totals and of the common growth
     are added; the subtotals then reduce the variance by the formulas of step
     4. ``lower`` and ``upper`` are the estimate minus and plus 1.96 standard
-    errors for ``level=0.95``. A cell at a limit has no standard error, and
-    without earlier tables there are none at all.
+    errors for ``level=0.95``. The interval of a cell ends at zero or at a
+    bound if it would cross it, because the sign of the cell is known. A cell
+    at a limit has no standard error, and without earlier tables there are none
+    at all.
+
+    **Doubtful subtotals (version 2.1).** If a subtotal is far from the updated
+    table, one of the two figures is probably wrong, and one report alone does
+    not show which one. The standard errors of step 4 do not cover this doubt.
+    With ``doubt`` three explanations are weighed for every sum: both figures
+    are as good as their standard errors say; a report is wrong; the updated
+    table is wrong there, because the cells have really changed. A wrong figure
+    has one more error with the variance ``99 (v + u^2)``, where v is the
+    variance of the updated sum and ``u^2`` the harmonic mean of the variances
+    of its reports. The prior probability is 0.02 for a wrong report and 0.02
+    for a wrong sum of the table, as in a model of Taplin and Raftery [6]_. All
+    subtotals are judged together, so that two reports of one sum can support
+    each other.
+
+    The table does not change. The new variance is the variance of the average
+    of all explanations plus the squared distance of this average from the
+    table. ``p_report`` and ``p_table`` are the probabilities that the report
+    or the sum of the table is wrong. If nothing is unusual, the standard
+    errors change little. If a report is far away, they become much larger:
+    this is a warning, and a person should look at the report. In a simulation
+    with subtotals wrong by 50%, the 95% intervals of these sums contained the
+    true sum in 83% of the cases (46% without ``doubt``); if the cells had
+    really changed by 50%, in 82% (39%); if nothing was unusual, in 96% (94%).
 
     **Which setting to use.**
 
     - *Standard errors of the totals are known, at least roughly:* give
       ``se_row`` and ``se_col`` (one number for all rows or columns is enough)
       and, if possible, ``history``.
+    - *Only past revisions of a figure are known:* the 90% quantile of the
+      absolute revisions divided by 1.645 is a usable standard error. A
+      revision is the distance between two editions and not from the truth, so
+      this is a lower limit, and with few revisions it is uncertain.
     - *Some subtotals are doubtful:* keep ``reports="huber"``. The final
-      ``weight`` shows which subtotals do not fit. If all of them and their
-      standard errors can be trusted, ``"gls"`` takes them literally.
+      ``weight`` and the notes show which subtotals do not fit; ``doubt`` also
+      corrects the standard errors. ``"bounded"`` is a choice for precise
+      subtotals if wrong reports are more likely than real changes of the
+      cells. If all subtotals and their standard errors can be trusted,
+      ``"gls"`` takes them literally.
     - *The totals disagree and no standard errors are known:*
       ``conflict="rescale"`` is a convention, not an estimate. If one set of
       totals is better than the other, rough standard errors say so.
@@ -324,13 +377,28 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
     - **Gross errors.** ``reports="gls"`` is sensitive to a wrong subtotal.
       ``reports="huber"`` is less sensitive but not immune, and its standard
       errors are approximate, because the final weights are treated as known.
-      Both settings concern the subtotals only: a wrong total is noticed only
-      if the two grand totals disagree.
+      ``reports="bounded"`` limits the harm of a precise wrong subtotal
+      further, but a right one that shows a real change of the cells loses
+      weight in the same way, and it does not help where two subtotals
+      contradict each other. A subtotal with the standard error 0 has no limit.
+      These settings concern the subtotals only: a wrong total is noticed only
+      if the two grand totals disagree or if the subtotals contradict the
+      updated table.
+    - **Doubt.** ``doubt`` does not make the table more exact. It does not see
+      a wrong subtotal near the updated table, it believes two subtotals with
+      the same mistake, and its probabilities are rough.
     - **Cells at a limit** have no standard error and no interval.
     - **Earlier tables** must be complete, have the same rows and columns and
       be equally spaced in time. If none of the earlier updates has an error,
       *a* = *b* = 0, and the standard errors contain only the errors of the
       totals and subtotals.
+    - **Length of the update.** The standard errors are meant for a new table
+      that is about as far from the older one as the earlier tables are from
+      each other. In a test with yearly tables the 95% intervals of the cells
+      held in 91% of the cases for a new table three years away and in 86% for
+      five years. Earlier tables as far apart as the new one did not help: the
+      intervals held in 97 to 98% of the cases, but they were two to three
+      times as wide, and the table did not become more exact.
     - **Signs and zeros** are those of the older table and do not change.
     - **Small units.** The tolerance of GRAS is relative to at least 1. Tables
       whose cells are far below 1 need larger units or a smaller
@@ -393,6 +461,9 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
        input-output matrix with sign-preservation: Some improved objective
        functions and their solutions. Economic Systems Research, 20(1),
        111-123.
+    .. [6] Taplin, R. H., & Raftery, A. E. (1994). Analysis of agricultural
+       field trials in the presence of outliers and fertility jumps.
+       Biometrics, 50(3), 764-781.
 
     Examples
     --------
@@ -419,11 +490,14 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
     >>> f.se.round(1).tolist()
     [[1.1, 2.0, 1.9], [0.9, 1.2, 2.0], [0.6, 1.0, 1.0]]
     """
-    for name, value, allowed in (("reports", reports, ("huber", "gls")),
-                                 ("conflict", conflict, ("error", "rescale"))):
+    for name, value, allowed in (
+            ("reports", reports, ("huber", "gls", "bounded")),
+            ("conflict", conflict, ("error", "rescale"))):
         if not isinstance(value, str) or value not in allowed:
+            *some, last = (f"'{v}'" for v in allowed)
             raise IGRASInputError(
-                f"{name} must be '{allowed[0]}' or '{allowed[1]}'")
+                f"{name} must be {', '.join(some)} or {last}")
+    doubt = _shares(doubt)
     # Without a new argument the code of version 1.0 runs.
     extended = conflict == "rescale" or any(
         v is not None for v in (a_row, a_col, se_row, se_col, b_sub, se_sub,
@@ -451,7 +525,7 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
             bool(options) or hooked or postestimation is not None, hooked,
             impute, update, zero_diagonal, gras_tolerance, gras_iterations,
             a_row, a_col, se_row, se_col, b_sub, se_sub, sub, history,
-            reports, conflict, level))
+            reports, conflict, level, doubt))
     if not impute:
         if (options or preestimation is not None
                 or postestimation is not None or update

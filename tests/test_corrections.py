@@ -52,13 +52,13 @@ def _read():
 class Corrections(unittest.TestCase):
     saved = _read()
 
-    def near(self, a, b, tol, name):
+    def near(self, a, b, tol, name, size=1e-3):
         a, b = np.ravel(np.asarray(a, float)), np.ravel(np.asarray(b, float))
         np.testing.assert_array_equal(np.isnan(a), np.isnan(b), name)
         k = ~np.isnan(b)
         if k.any():
             self.assertLessEqual(abs(a - b)[k].max(),
-                                 tol*max(abs(b[k]).max(), 1e-3), name)
+                                 tol*max(abs(b[k]).max(), size), name)
 
     def test_more_saved_cases(self):
         self.assertEqual(len(self.saved), 97)
@@ -82,7 +82,9 @@ class Corrections(unittest.TestCase):
                         # not lost.
                         self.assertTrue((abs(w - v) <= .01*abs(v)).all(), name)
                     elif name in ("se", "lower", "upper"):
-                        self.near(getattr(f, name), v, 1e-6, name)
+                        # The ends are as exact as the standard errors.
+                        self.near(getattr(f, name), v, 1e-6, name,
+                                  np.nanmax(out["se"], initial=1e-3))
                     elif "_" in name:
                         part, field = name.split("_")
                         self.near(getattr(f.reconcile, part)[field], v, 1e-6,

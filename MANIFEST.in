@@ -1,1 +1,1 @@
-include tests/cases.csv tests/cases2.csv
+include tests/cases.csv tests/cases2.csv tests/cases3.csv

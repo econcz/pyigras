@@ -8,6 +8,6 @@ from .balance import GRASResult, IGRASInputError, gras
 from .estimator import IGRASResult, igras
 from .reconcile import Reconciliation
 
-__version__ = "2.0.2"
+__version__ = "2.1.0"
 __all__ = ["igras", "gras", "IGRASResult", "GRASResult", "Reconciliation",
            "IGRASInputError"]

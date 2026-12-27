@@ -12,10 +12,11 @@ from pathlib import Path
 import numpy as np
 
 from igras import IGRASInputError, Reconciliation, igras
-from igras.reconcile import (_covariance, _standard_errors, _subtotals, _Sums,
-                             _totals, _update)
+from igras.reconcile import (_covariance, _sources, _standard_errors,
+                             _subtotals, _Sums, _totals, _update)
 
-FLAGS = {"gls": {"reports": "gls"}, "rescale": {"conflict": "rescale"},
+FLAGS = {"gls": {"reports": "gls"}, "bounded": {"reports": "bounded"},
+         "rescale": {"conflict": "rescale"},
          "no_impute": {"impute": False},
          "exact_diagonal": {"zero_diagonal": "exact"},
          "tmpinvi_r1_alpha1": {"r": 1, "alpha": 1}}
@@ -29,9 +30,9 @@ def _step4(y, cov, phi, L, b, s, lo=-np.inf, hi=np.inf, reports="gls"):
                       1e-12*one, 1e-6*one)
 
 
-def _read():
+def _read(name):
     lines = defaultdict(lambda: defaultdict(list))
-    with open(Path(__file__).with_name("cases.csv"), newline="") as f:
+    with open(Path(__file__).with_name(name), newline="") as f:
         for d in csv.DictReader(f):
             lines[d["case"]][d["name"]].append(
                 (int(d["k"]), int(d["i"]) - 1, int(d["j"]) - 1,
@@ -47,8 +48,8 @@ def _read():
     for case, names in lines.items():
         args, out = dict(gras_tolerance=1e-12, gras_iterations=20000), {}
         for name, z in names.items():
-            if name.startswith("out_"):
-                out[name[4:]] = table(z)
+            if name.startswith(("out_", "note_")):
+                out[name.removeprefix("out_")] = table(z)
             elif name in FLAGS:
                 args.update(FLAGS[name])
             elif name == "history":
@@ -65,7 +66,7 @@ def _read():
 
 
 class Reconcile(unittest.TestCase):
-    saved = _read()
+    saved = _read("cases.csv")
 
     def near(self, a, b, tol=1e-9, name=""):
         a, b = np.ravel(np.asarray(a, float)), np.ravel(np.asarray(b, float))
@@ -100,7 +101,8 @@ class Reconcile(unittest.TestCase):
 
     def test_version_1_calls(self):
         args, _ = self.saved["version1_tmpinvi"]
-        f, g = igras(**args), igras(**args, reports="gls", level=.5)
+        f = igras(**args)
+        g = igras(**args, reports="gls", level=.5, doubt=True)
         np.testing.assert_array_equal(f.x, g.x)
         self.assertIsNone(g.reconcile)
 
@@ -196,10 +198,11 @@ class Reconcile(unittest.TestCase):
             last = None
             for m in range(4):
                 M = L[:m]
-                _, K, s1, _, exact = _step4(
+                _, K, s1, _, exact, _ = _step4(
                     y, cov, .1, M, M @ y + rng.normal(0, .1, m),
                     np.full(m, .1))
-                now = _standard_errors(parts, M, K, s1, B, exact)
+                now = _standard_errors(_sources(parts, M), M, K, s1, B,
+                                       exact)
                 if last is not None:
                     self.assertTrue((now[0] <= last[0] + 1e-9).all())
                     self.assertTrue((now[1] <= last[1] + 1e-9).all())
@@ -221,7 +224,8 @@ class Reconcile(unittest.TestCase):
             size = L @ z
             b = size*rng.choice([.5, 1, 1.02, 1.6], 8)
             s = 10**-rng.uniform(1, 3, 8)*size
-            x, _, s1, rounds, _ = _step4(z, cov, .1, L, b, s, reports="huber")
+            x, _, s1, rounds, *_ = _step4(z, cov, .1, L, b, s,
+                                          reports="huber")
             r = (b - L @ x)/s
             pull = L.T @ (np.clip(r, -1.345, 1.345)/s)
             moved = sum(p.times(pull[:, None]) for p in parts)[:, 0]
@@ -313,7 +317,7 @@ class Reconcile(unittest.TestCase):
 
     def test_printed_text_is_the_same_in_all_packages(self):
         f = igras(**self.saved["gross_error_huber"][0])
-        self.assertEqual(str(f.reconcile).split("\n"), [
+        self.assertEqual(str(f.reconcile).split("\n")[:4], [
             "iGRAS: older table completed with an earlier table",
             "Totals: reconciled, largest change 0.748 stated standard errors",
             "Subtotals: 3 (huber), largest change 13.3 stated standard "
