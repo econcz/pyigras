@@ -12,13 +12,21 @@ from pathlib import Path
 import numpy as np
 
 from igras import IGRASInputError, Reconciliation, igras
-from igras.reconcile import (_covariance, _limited, _standard_errors,
-                             _subtotals, _Sums, _totals, _update)
+from igras.reconcile import (_covariance, _standard_errors, _subtotals, _Sums,
+                             _totals, _update)
 
 FLAGS = {"gls": {"reports": "gls"}, "rescale": {"conflict": "rescale"},
          "no_impute": {"impute": False},
          "exact_diagonal": {"zero_diagonal": "exact"},
          "tmpinvi_r1_alpha1": {"r": 1, "alpha": 1}}
+
+
+def _step4(y, cov, phi, L, b, s, lo=-np.inf, hi=np.inf, reports="gls"):
+    """Step 4 alone, for the errors phi*w of the update."""
+    om, one = phi*abs(y), np.ones(y.size)
+    return _subtotals(y, cov.totals.line + cov.update(om).line,
+                      cov.errors(om), L, b, s, lo*one, hi*one, reports,
+                      1e-12*one, 1e-6*one)
 
 
 def _read():
@@ -188,10 +196,9 @@ class Reconcile(unittest.TestCase):
             last = None
             for m in range(4):
                 M = L[:m]
-                _, K, s1, _, exact = _subtotals(
-                    y, parts, M, M @ y + rng.normal(0, .1, m),
-                    np.full(m, .1), np.full(20, -np.inf),
-                    np.full(20, np.inf), "gls")
+                _, K, s1, _, exact = _step4(
+                    y, cov, .1, M, M @ y + rng.normal(0, .1, m),
+                    np.full(m, .1))
                 now = _standard_errors(parts, M, K, s1, B, exact)
                 if last is not None:
                     self.assertTrue((now[0] <= last[0] + 1e-9).all())
@@ -202,7 +209,7 @@ class Reconcile(unittest.TestCase):
         # A subtotal in the distance r from the table pulls with the force
         # r/s**2, but at most 1.345/s. The table must follow from these
         # forces, also if precise subtotals contradict each other.
-        B, inf = _Sums(5, 4), np.full(20, np.inf)
+        B = _Sums(5, 4)
         for k in range(40):
             rng = np.random.default_rng(k)
             z = rng.exponential(size=20)
@@ -214,8 +221,7 @@ class Reconcile(unittest.TestCase):
             size = L @ z
             b = size*rng.choice([.5, 1, 1.02, 1.6], 8)
             s = 10**-rng.uniform(1, 3, 8)*size
-            x, _, s1, rounds, _ = _subtotals(z, parts, L, b, s, -inf, inf,
-                                             "huber")
+            x, _, s1, rounds, _ = _step4(z, cov, .1, L, b, s, reports="huber")
             r = (b - L @ x)/s
             pull = L.T @ (np.clip(r, -1.345, 1.345)/s)
             moved = sum(p.times(pull[:, None]) for p in parts)[:, 0]
@@ -224,25 +230,33 @@ class Reconcile(unittest.TestCase):
             self.assertTrue(rounds > 1 or (abs(r) < 1.346).all())
 
     def test_limits_give_the_nearest_point(self):
-        rng = np.random.default_rng(6)
-        lo, hi = np.full(8, -.3), np.full(8, .4)
-        for _ in range(30):
-            A = rng.normal(size=(8, 8))
-            V, x0 = A.T @ A, rng.normal(size=8)
-            x, held = _limited(x0, lo, hi, np.full(8, 1e-12),
-                               lambda p: V[:, p], 1e-10*np.diag(V))
+        B, none, tau2 = _Sums(5, 4), np.zeros((0, 20)), np.array([.01, .02])
+        for k in range(30):
+            rng = np.random.default_rng(k)
+            z = rng.exponential(size=20) + .1
+            total = _totals(z, B.of(z), np.full(9, .05), tau2, .1, "error",
+                            1e-10, B)
+            cov = _covariance(z, total, B)
+            V = cov.update(.1*z).times(np.eye(20)) + cov.totals.times(
+                np.eye(20))
+            lo = z - .1*rng.exponential(size=20) + .05
+            hi = z + .1*rng.exponential(size=20) + .05
+            x = _step4(z, cov, .1, none, np.zeros(0), np.zeros(0), lo, hi)[0]
             self.assertTrue(((x >= lo - 1e-9) & (x <= hi + 1e-9)).all())
-            # x = x0 + V nu: nu > 0 at lower, < 0 at upper limits, else 0
-            nu = np.linalg.solve(V, x - x0)
-            free = np.setdiff1d(np.arange(8), held)
-            self.assertLessEqual(abs(nu[free]).max(initial=0),
-                                 1e-6*max(abs(nu).max(), 1))
-            self.assertTrue((nu[held]*np.where(x[held] < 0, 1, -1) > 0).all())
-        V = np.array([[1., -1], [-1, 1]])
+            # x = z + V nu: nu > 0 at lower, < 0 at upper limits, else 0
+            nu = np.linalg.solve(V, x - z)
+            low, high = x <= lo + 1e-9, x >= hi - 1e-9
+            self.assertTrue((low | high).any())
+            self.assertLessEqual(abs(nu[~low & ~high]).max(initial=0),
+                                 1e-6*abs(nu).max())
+            self.assertTrue((nu[low] > 0).all() and (nu[high] < 0).all())
+        # Two cells of a column with an exact total cannot both become larger.
+        total = _totals(z, B.of(z), np.zeros(9), tau2, .1, "error", 1e-10, B)
+        more = np.full(20, -np.inf)
+        more[::4] = z[::4] + [1, 1, -.1, -.1, -.1]
         with self.assertRaisesRegex(IGRASInputError, "no table meets"):
-            _limited(np.zeros(2), np.ones(2), np.full(2, 2.),
-                     np.full(2, 1e-12), lambda p: V[:, p],
-                     np.full(2, 1e-10))
+            _step4(z, _covariance(z, total, B), .1, none, np.zeros(0),
+                   np.zeros(0), more)
 
     def test_wrong_inputs(self):
         a = self.saved["gross_error_huber"][0]

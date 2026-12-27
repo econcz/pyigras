@@ -1,6 +1,6 @@
 """Corrections of version 2.0.2, and rules that ``cases.csv`` does not reach.
 
-``cases2.csv`` is shared by all ports: inputs and results of 69 calls made
+``cases2.csv`` is shared by all ports: inputs and results of 88 calls made
 with the R package, one value per line (k: earlier table, i: row,
 j: column).
 """
@@ -61,7 +61,7 @@ class Corrections(unittest.TestCase):
                                  tol*max(abs(b[k]).max(), 1e-3), name)
 
     def test_more_saved_cases(self):
-        self.assertEqual(len(self.saved), 69)
+        self.assertEqual(len(self.saved), 88)
         for case, (args, out) in self.saved.items():
             with self.subTest(case=case), warnings.catch_warnings():
                 # The first stage warns if the lines of a table differ by many
@@ -261,6 +261,10 @@ class Corrections(unittest.TestCase):
                     history=[k*h for h in old], conflict="rescale").x/k
                 for k in (1, 1e-3))
             np.testing.assert_allclose(two, one, 1e-12)
+        one, two = (
+            run(b_row=k*r, b_col=1.02*k*c, ival=k*part, se_row=0, se_col=0,
+                history=None, conflict="rescale").x/k for k in (1, 1e-3))
+        np.testing.assert_allclose(two, one, 1e-6)
         # The balancing step ends at 1e-10, after at most 1000 sweeps, if
         # nothing else is said.
         turned = dict(b_row=x.sum(0), b_col=x.sum(1))
@@ -305,6 +309,43 @@ class Corrections(unittest.TestCase):
             with self.subTest(text=text, change=list(change)):
                 with self.assertRaisesRegex(IGRASInputError, re.escape(text)):
                     run(**change)
+
+    def test_very_precise_information(self):
+        # A cell that exact totals determine can miss its limit only by
+        # rounding. Then it is put there, and the total is missed by as much.
+        def cell(low):
+            return igras([1], [1], np.ones((1, 1)), se_row=0,
+                         bounds=[(low, None)])
+
+        self.assertAlmostEqual(cell(1 + 5e-10).x[0, 0], 1 + 5e-10,
+                               delta=1e-13)
+        with self.assertRaisesRegex(
+                IGRASInputError,
+                "no table meets the exact totals, exact subtotals and bounds"):
+            cell(1 + 5e-7)
+        # If no cell of the older table is known, the update before it tells
+        # the size of the errors; without one it is unknown.
+        two, before = [20, 20], np.array([[8.0, 12], [12, 8]])
+        blind = dict(b_row=two, b_col=two, ival=np.full((2, 2), np.nan),
+                     a_row=two, a_col=two)
+        q = igras(**blind, history=[before, np.full((2, 2), 10.0)]).reconcile
+        self.assertAlmostEqual(q.phi, .4, delta=1e-12)
+        q = igras(**blind, history=[before]).reconcile
+        self.assertTrue(np.isnan(q.phi))
+        self.assertIn("phi is unknown", " ".join(q.notes))
+        with self.assertRaisesRegex(
+                IGRASInputError,
+                "need a known older cell or one more earlier table"):
+            igras(**blind, history=[before], b_sub=[12], se_sub=.1,
+                  sub=[[1, 0, 0, 0]])
+        q = igras(**blind, history=[before, before]).reconcile
+        self.assertIn("an earlier table predicts the next one without error: "
+                      "phi was set to its lower limit", " ".join(q.notes))
+        # The interval of a level next to 1 is finite.
+        f = igras(two, two, np.full((2, 2), 10.0), history=[before],
+                  level=1 - 2**-53)
+        np.testing.assert_allclose((f.upper - f.x)/f.se, 8.292361075814,
+                                   rtol=1e-9)
 
     def test_total_lost_in_rounding(self):
         x = np.full((3, 3), 1e-3)
