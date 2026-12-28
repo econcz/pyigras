@@ -299,11 +299,11 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
        are taken literally. Exact subtotals are met exactly.
 
        If the subtotals contradict the updated table more than all standard
-       errors allow, a note names the subtotal that is farthest from it. The
-       limit is ``d'P d > 3.84 r`` with ``d = c - L y`` and r independent
-       subtotals. The note cannot tell whether a subtotal or a total is wrong,
-       whether standard errors are too small, or whether the cells have really
-       changed.
+       errors allow, a note names the subtotal with the largest distance in
+       standard errors, given all others. The limit is ``d'P d > 3.84 r`` with
+       ``d = c - L y`` and r independent subtotals. The note cannot tell
+       whether a subtotal or a total is wrong, whether standard errors are too
+       small, or whether the cells have really changed.
 
     **Standard errors and intervals.** The error of an updated cell of size
     ``|y|`` has the variance ``a |y| + b |y|^2``. One pair a, b for all cells
@@ -314,8 +314,8 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
     4. ``lower`` and ``upper`` are the estimate minus and plus 1.96 standard
     errors for ``level=0.95``. The interval of a cell ends at zero or at a
     bound if it would cross it, because the sign of the cell is known. A cell
-    at a limit has no standard error, and without earlier tables there are none
-    at all.
+    at a limit has no standard error, and without earlier tables, or if no
+    earlier update can be judged, there are none at all.
 
     **Doubtful subtotals (version 2.1).** If a subtotal is far from the updated
     table, one of the two figures is probably wrong, and one report alone does
@@ -325,20 +325,35 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
     table is wrong there, because the cells have really changed. A wrong figure
     has one more error with the variance ``99 (v + u^2)``, where v is the
     variance of the updated sum and ``u^2`` the harmonic mean of the variances
-    of its reports. The prior probability is 0.02 for a wrong report and 0.02
-    for a wrong sum of the table, as in a model of Taplin and Raftery [6]_. All
-    subtotals are judged together, so that two reports of one sum can support
-    each other.
+    of its reports. If the two figures are more than ten standard errors apart,
+    this error is as large as their distance, so that a wrong unit does not
+    make correct subtotals doubtful. The prior probability is 0.02 for a wrong
+    report and 0.02 for a wrong sum of the table, as in a model of Taplin and
+    Raftery [6]_. If ``u^2`` is larger than ``100 v``, the prior odds of a
+    wrong sum of the table are multiplied by ``(100 v / u^2)^2``: a report that
+    says almost nothing changes almost nothing, and if such a report is far
+    from the table, it is more probably the wrong one of the two figures. A
+    report and its sum of the table are never taken as wrong at the same time.
+    All subtotals are judged together, so that two reports of one sum can
+    support each other. Sums that exact totals and exact subtotals tie together
+    count as one sum, with at most 10 reports. If a report has a gross error,
+    its sum of the table counts as right, because the two are never taken as
+    wrong at the same time; other reports of this sum that are far from the
+    table are then called wrong, too. Correct or leave out such a report, and
+    repeat the call.
 
     The table does not change. The new variance is the variance of the average
     of all explanations plus the squared distance of this average from the
     table. ``p_report`` and ``p_table`` are the probabilities that the report
     or the sum of the table is wrong. If nothing is unusual, the standard
     errors change little. If a report is far away, they become much larger:
-    this is a warning, and a person should look at the report. In a simulation
-    with subtotals wrong by 50%, the 95% intervals of these sums contained the
-    true sum in 83% of the cases (46% without ``doubt``); if the cells had
-    really changed by 50%, in 82% (39%); if nothing was unusual, in 96% (94%).
+    this is a warning, and a person should look at the report. Up to 1,594,323
+    combinations of explanations are all calculated (13 sums with one report
+    each have as many), of more only the most probable ones; a note tells if
+    the probabilities are then approximate. In a simulation with subtotals
+    wrong by 50%, the 95% intervals of these sums contained the true sum in 83%
+    of the cases (46% without ``doubt``); if the cells had really changed by
+    50%, in 82% (39%); if nothing was unusual, in 96% (94%).
 
     **Which setting to use.**
 

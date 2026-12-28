@@ -3,21 +3,28 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
 
-## [2.1.0] – 2026-12-27
+## [2.1.0] – 2026-12-28
 
-Version 2.1.0 adds two options for subtotals that may be wrong, and a note that names a subtotal that does not fit. The default settings are the same: calls without the new options return the same tables and the same standard errors as version 2.0.2. Only some intervals are shorter, because they now end at zero or at a bound.
+Version 2.1.0 adds two options for subtotals that may be wrong, and a note that names a subtotal that does not fit. The defaults are unchanged. Apart from the corrections below, calls without the new options return the same tables and standard errors as version 2.0.2. Some intervals are shorter because they now end at zero or at a bound.
 
 ### Added
 
 - `doubt`: standard errors that also cover the doubt whether a subtotal or the updated table is wrong where the two are far apart. The table does not change. `subtotals` gets the probabilities `p_report` and `p_table`, and a note names the subtotals for which they add up to more than 50%. The option is off by default.
 - `reports="bounded"`: the pull of a subtotal that is more precise than the updated table is limited more strictly than with `reports="huber"`.
-- A note if the subtotals contradict the updated table more than all standard errors allow. It names the subtotal that is farthest from the table.
+- A note if the subtotals contradict the updated table more than all standard errors allow. It names the subtotal with the largest distance in standard errors, given all others.
 - Documentation: the method of `doubt`, how to get standard errors from past revisions, and what the standard errors mean if the new table is several years away.
-- Tests: 71 more calls with saved results, and results calculated by hand.
+- Tests: 108 more calls with saved results, and results calculated by hand.
 
 ### Changed
 
 - The interval of a cell no longer crosses zero or a bound, because the sign of the cell is known. The standard errors are the same.
+
+### Fixed
+
+- Subtotals with very small standard errors that contradict each other, directly or through exact totals. Their large forces hold each other, but the rounding of these numbers moved the table, or the call stopped because the weights did not settle.
+- With `reports="huber"` a subtotal in a wrong unit could give a misleading message about the exact totals. If the distance or the standard error is too large for the calculation, the message now names the subtotal. The absolute value of a reported subtotal cannot exceed `1e200`.
+- When one exact subtotal was the sum of two others, rounding could erase the smaller one and make the program reject a valid table. Exact subtotals now have zero standard errors. A very precise report that contradicts an exact subtotal could also interrupt the calculation of the note.
+- The confidence level is checked also in calls of version 1.0.
 
 ## [2.0.2] – 2026-12-27
 
