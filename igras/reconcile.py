@@ -1005,17 +1005,25 @@ def _subtotals(y, lines, errors, L, b, s, lo, hi, reports, tol, slack, size):
             end = ends()
             rough = np.append(noise[near],
                               errors.noise(held_a, abs(end) + w[held]))
-            h = _trim(W.Y.T @ np.append(gap[near], end - y[held]),
-                      abs(W.Y).T @ rough, 1)[:, None]
-            e, parts = W.Q @ h, W.Y @ h
+            with np.errstate(over="ignore"):
+                h = _trim(W.Y.T @ np.append(gap[near], end - y[held]),
+                          abs(W.Y).T @ rough, 1)[:, None]
+            if not np.isfinite(h).all():
+                fail(none, far)
+            e = W.Q @ h
+            # GLS uses forces only at cell limits. The unused forces of
+            # contradictory, very precise reports may overflow.
+            parts = (W.Y[n:] if reports == "gls" else W.Y) @ h
             if pulls.size:
                 r = _pulled(W, A[:, pulls], f)
                 e, parts = e + r.e, np.hstack((parts, -r.each))
             # The bounds loop checks for a trial outside the range of floats.
             with np.errstate(over="ignore", invalid="ignore"):
                 trial = y + change(e)[:, 0]
-            return SimpleNamespace(W=W, x=trial, parts=parts,
-                                   force=_total(parts))
+            force = _total(parts)
+            at_limit = force if reports == "gls" else force[n:]
+            return SimpleNamespace(W=W, x=trial, parts=parts, force=force,
+                                   held_force=at_limit)
 
         def leave(j):
             nonlocal side, nu, held_a
@@ -1027,7 +1035,7 @@ def _subtotals(y, lines, errors, L, b, s, lo, hi, reports, tol, slack, size):
             nonlocal z, W, x, nu, sure
             while True:
                 z = state(settled())
-                nu = side*z.force[n:]
+                nu = side*z.held_force
                 # A cell that is pulled away from its limit is let go.
                 with np.errstate(divide="ignore", invalid="ignore"):
                     off = -nu/(z.W.Y[n:]**2).sum(1) - small[held]
@@ -1107,6 +1115,8 @@ def _subtotals(y, lines, errors, L, b, s, lo, hi, reports, tol, slack, size):
         x[held] = ends()
         if judge and missed(x).size:
             fail(none, far)
+        if reports == "gls":
+            return SimpleNamespace(x=x, near=near, W=first.W, s1=v**2)
         # A precise subtotal is missed by less than the rounding of its value.
         r = b - L @ x
         r[near] = v[near]**2*z.force[:n]
@@ -1114,7 +1124,7 @@ def _subtotals(y, lines, errors, L, b, s, lo, hi, reports, tol, slack, size):
         # what is left of their force beside it decides, also if they hold a
         # far one with the same large force.
         free = abs(r)
-        if n and reports != "gls":
+        if n:
             most = np.divide(limit, s, out=np.zeros(k), where=s > 0)[near]
             rest = _total(np.column_stack(
                 (-most, np.sign(z.force[:n, None])*z.parts[:n])))
@@ -1130,7 +1140,10 @@ def _subtotals(y, lines, errors, L, b, s, lo, hi, reports, tol, slack, size):
     near = np.flatnonzero(use)
     W = _settle(A[:, near], s[near], errors)
     own = np.sqrt((W.Y**2).sum(1))
-    part = _trim(W.Y.T @ gap[near], abs(W.Y).T @ noise[near], 1)
+    # An unrepresentable standardized gap gives an infinite sum of squares.
+    # The check of feasibility uses the near subtotals in state().
+    with np.errstate(over="ignore"):
+        part = _trim(W.Y.T @ gap[near], abs(W.Y).T @ noise[near], 1)
     alone = (s > 0) & ~use
     fit = np.divide(_trim(gap, noise, 1), s, out=np.zeros(k), where=alone)
     m = W.Y.shape[1] + alone.sum()
