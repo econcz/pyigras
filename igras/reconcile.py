@@ -1076,8 +1076,15 @@ def _subtotals(y, lines, errors, L, b, s, lo, hi, reports, tol, slack, size):
             cell = np.zeros((y.size, 1))
             cell[p] = 1
             cell = errors.into(cell)
+            r = _pulled(W, cell)
+            # If the held cells determine this one, use their limits directly.
+            # Two large pulls can otherwise exchange the same limits.
+            if sure and wide and not n and len(held) and not r.e.any():
+                at = y[p] + r.share[:, 0] @ (ends() - y[held])
+                if np.isfinite(at) and max(lo[p] - at, at - hi[p]) <= small[p]:
+                    x[p] = at
+                    continue
             while True:
-                r = _pulled(W, cell)
                 way = up*change(r.e)[:, 0]
                 loss = up*side*r.share[n:, 0]
                 full = (max(lo[p] - x[p], x[p] - hi[p])/(up*way[p])
@@ -1094,6 +1101,7 @@ def _subtotals(y, lines, errors, L, b, s, lo, hi, reports, tol, slack, size):
                     break
                 leave(int(back.argmin()))
                 W, sure = settled(), False
+                r = _pulled(W, cell)
             if step == np.inf:
                 if not sure:
                     again()

@@ -241,6 +241,19 @@ class Corrections(unittest.TestCase):
         self.assertAlmostEqual(f.x[0, 0], 100)
         self.assertIn("most of all for subtotal 1:", " ".join(f.reconcile.notes))
 
+    def test_exact_row_with_one_cell_at_its_bound(self):
+        mask = np.array([1, 0, 1, 1, 0, 1, 0, 0, 0, 0])
+        a = np.array([[100, -100], [100, 100], [100, 100],
+                      [100, -100], [100, -100]])
+        h = np.array([[105, -95], [95, 105], [105, 95],
+                      [105, -95], [95, -105]])
+        fit = igras(a.sum(1), a.sum(0), a, history=[h], se_row=[4, 0, 4, 0, 0],
+                    sub=[mask, mask, 1-mask], b_sub=[412, 367, 65],
+                    se_sub=1e-12, reports="bounded")
+        np.testing.assert_allclose(fit.x, [[83.5, -83.5], [100, 100],
+                                           [116.5, 83.5], [100, -100],
+                                           [100, -100]], rtol=1e-10)
+
     def test_exact_sums_in_independent_blocks(self):
         L = np.eye(16)[[0, 0, 10]]
         L[0, 10] = 1
