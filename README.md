@@ -1,5 +1,11 @@
 # Imputation-Initialized Generalized RAS
 
+## 2.2.0 — Bayesian estimation and reduced models
+
+`igras_bayes` chooses a balanced table by minimizing posterior expected WAPE. It allows for structural change and correlated reporting errors. Use `scalable` for large posterior calculations. `igras_reduced` completes and balances a table in blocks without computing a posterior.
+
+[Bayesian estimation and reduced models](BAYES.md). Existing calls to `igras` are unchanged.
+
 **Imputation-Initialized Generalized RAS (iGRAS)** completes and balances tables with known row and column totals, such as input–output tables, supply and use tables, social accounting matrices and transaction matrices. It works in two stages: [pytmpinvi](https://pypi.org/project/pytmpinvi/ "Interactive Tabular Matrix Problems via Pseudoinverse Estimation") first estimates the missing cells of a table (the *seed*), and the Generalized RAS method (GRAS) of Temurshoev, Miller and Bouwmeester (2013) then rescales the whole seed so that it meets the totals exactly within a tolerance, keeping its zeros and the signs of its cells.
 
 The second stage can be used on its own ("pure GRAS"): a complete table, e.g. last year's accounts, is rebalanced to new totals without the imputation (`gras()` or `igras(..., impute=False)`).
@@ -38,12 +44,12 @@ The same estimator is available in R ([rigras](https://github.com/econcz/rigras)
 ## Installation
 
 ```bash
-pip install pyigras
+python -m pip install "git+https://github.com/econcz/pyigras.git@v2.2.0"
 ```
 
 The package requires Python ≥ 3.11 (tested on Python 3.11, 3.12 and 3.13). The module is imported as `igras`.
 
-- **Dependencies.** NumPy ≥ 2.0 and [pytmpinvi](https://pypi.org/project/pytmpinvi/) ≥ 5.1.2 (imported as `tmpinvi`), which pip installs together with pytmpinv and pyclsp. The GRAS stage (`gras()`) uses NumPy only.
+- **Dependencies.** SciPy ≥ 1.13, NumPy ≥ 2.0 and [pytmpinvi](https://pypi.org/project/pytmpinvi/) ≥ 5.1.2 (imported as `tmpinvi`), which pip installs together with pytmpinv and pyclsp. The GRAS stage (`gras()`) uses NumPy only.
 - **From a clone.** Install with `python -m pip install .` and run the tests with `python -m unittest discover -s tests -v`.
 
 ## Quick Start
@@ -1145,7 +1151,7 @@ Bolotov, I. (2025). CLSP: Linear Algebra Foundations of a Modular Two-Step Conve
 
 and the version of the package you used (`igras.__version__`):
 
-pyigras, version 2.1.0: Imputation-Initialized Generalized RAS [Python package]. [https://github.com/econcz/pyigras](https://github.com/econcz/pyigras)
+pyigras, version 2.2.0: Imputation-Initialized Generalized RAS [Python package]. [https://github.com/econcz/pyigras](https://github.com/econcz/pyigras)
 
 ```bibtex
 @article{temurshoev2013gras,
@@ -1173,7 +1179,7 @@ pyigras, version 2.1.0: Imputation-Initialized Generalized RAS [Python package].
 
 @software{pyigras,
   title   = {pyigras: Imputation-Initialized Generalized {RAS}},
-  version = {2.1.0},
+  version = {2.2.0},
   url     = {https://github.com/econcz/pyigras}
 }
 ```

@@ -3,6 +3,12 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
 
+## [2.2.0] – 2026-12-29
+
+`igras_bayes` chooses a balanced table by minimizing posterior expected WAPE. It allows for structural change and correlated reporting errors. Use `scalable` for large posterior calculations. `igras_reduced` completes and balances a table in blocks without computing a posterior. The original `igras` interface and defaults are unchanged.
+
+OpenAI ChatGPT assisted with implementation, tests and documentation.
+
 ## [2.1.0] – 2026-12-28
 
 Version 2.1.0 adds two options for subtotals that may be wrong, and a note that names a subtotal that does not fit. The defaults are unchanged. Apart from the corrections below, calls without the new options return the same tables and standard errors as version 2.0.2. Some intervals are shorter because they now end at zero or at a bound.

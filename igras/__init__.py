@@ -7,7 +7,10 @@ reconciles uncertain totals and subtotals and returns standard errors.
 from .balance import GRASResult, IGRASInputError, gras
 from .estimator import IGRASResult, igras
 from .reconcile import Reconciliation
+from .bayes import (igras_bayes, igras_reduced, table_prior, scenario_prior,
+                    source_prior)
 
-__version__ = "2.1.0"
+__version__ = "2.2.0"
 __all__ = ["igras", "gras", "IGRASResult", "GRASResult", "Reconciliation",
-           "IGRASInputError"]
+           "IGRASInputError", "igras_bayes", "igras_reduced", "table_prior",
+           "scenario_prior", "source_prior"]

@@ -1,6 +1,6 @@
 [project]
 name = "pyigras"
-version = "2.1.0"
+version = "2.2.0"
 description = "Imputation-Initialized Generalized RAS"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -27,13 +27,14 @@ classifiers = [
 ]
 dependencies = [
   "numpy>=2.0",
+  "scipy>=1.13",
   "pytmpinvi>=5.1.2"
 ]
 
 [project.urls]
 Homepage = "https://github.com/econcz/pyigras"
 "Bug Tracker" = "https://github.com/econcz/pyigras/issues"
-Changelog = "https://github.com/econcz/pyigras/blob/main/CHANGELOG.md"
+Changelog = "https://github.com/econcz/pyigras/blob/v2.2.0/CHANGELOG.md"
 
 [build-system]
 requires = ["setuptools>=77", "wheel"]
@@ -43,4 +44,4 @@ build-backend = "setuptools.build_meta"
 packages = ["igras"]
 
 [tool.setuptools.data-files]
-"share/doc/pyigras" = ["CHANGELOG.md"]
+"share/doc/pyigras" = ["CHANGELOG.md", "BAYES.md"]
