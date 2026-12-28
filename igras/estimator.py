@@ -6,6 +6,7 @@ Uncertain totals, subtotals and earlier tables (version 2.0) are handled in
 reconcile.py.
 """
 from copy import deepcopy
+from numbers import Real
 
 import numpy as np
 from tmpinvi import tmpinvi
@@ -497,6 +498,13 @@ def igras(b_row, b_col, ival=None, *, ibounds=None, bounds=None,
             *some, last = (f"'{v}'" for v in allowed)
             raise IGRASInputError(
                 f"{name} must be {', '.join(some)} or {last}")
+    if (isinstance(level, np.ndarray) and level.size == 1
+            and not np.ma.is_masked(level)):
+        level = level.item()
+    if (isinstance(level, bool) or not isinstance(level, Real)
+            or not 0 < level < 1 or not 0 < float(level) < 1):
+        raise IGRASInputError("level must be a number between 0 and 1")
+    level = float(level)
     doubt = _shares(doubt)
     # Without a new argument the code of version 1.0 runs.
     extended = conflict == "rescale" or any(

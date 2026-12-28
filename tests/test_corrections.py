@@ -142,6 +142,7 @@ class Corrections(unittest.TestCase):
         f = run()
         # One row or one column is a vector.
         for same in (dict(b_row=r[:, None]), dict(b_col=c[None]),
+                     dict(level=np.array([[.95]])),
                      dict(b_row=list(r), b_col=tuple(c)),
                      dict(ival=x.tolist(), history=older),
                      dict(history=[older.tolist()]),
@@ -197,6 +198,13 @@ class Corrections(unittest.TestCase):
                  dict(se_row=1e-101)),
                 ("se_row must be 0 or between 1e-100 and 1e+100",
                  dict(se_row=1e101)),
+                # Also the distances in standard errors.
+                ("b_sub must hold 1 finite numbers",
+                 dict(b_sub=True, se_sub=1, sub=np.ones((1, 16)))),
+                ("b_sub must be between -1e+200 and 1e+200",
+                 dict(b_sub=-1e201, se_sub=1, sub=np.ones((1, 16)))),
+                ("b_sub must be between -1e+200 and 1e+200",
+                 dict(b_sub=1e201, se_sub=1, sub=np.ones((1, 16)))),
                 # The messages name the row or the column.
                 ("row 3 has no free cell but a nonzero exact total",
                  dict(ival=no_row, history=[no_row], se_row=[1, 1, 0, 1])),
@@ -218,6 +226,33 @@ class Corrections(unittest.TestCase):
             with self.subTest(text=text, change=list(change)):
                 with self.assertRaisesRegex(IGRASInputError, re.escape(text)):
                     run(**change)
+
+    def test_wrong_report_beside_an_exact_cell(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            f = igras([200, 200], [200, 200], np.full((2, 2), 100.0),
+                      history=[np.array([[106, 94], [94, 106]])],
+                      sub=[[1, 0, 0, 0]]*2, b_sub=[1e160, 100],
+                      se_sub=[1e-100, 0], reports="gls")
+            tiny = np.full((2, 2), 1e-106)
+            with self.assertRaisesRegex(IGRASInputError, "no table meets"):
+                igras([2e-106]*2, [2e-106]*2, tiny, history=[tiny],
+                      sub=[[1, 0, 0, 0]], b_sub=1e200, se_sub=0)
+        self.assertAlmostEqual(f.x[0, 0], 100)
+        self.assertIn("most of all for subtotal 1:", " ".join(f.reconcile.notes))
+
+    def test_exact_sums_in_independent_blocks(self):
+        L = np.eye(16)[[0, 0, 10]]
+        L[0, 10] = 1
+        for p in (39, 40, 41, 48, 200):
+            u = 2.0**-p
+            a = np.kron(np.diag([1, u]), np.ones((2, 2)))
+            b = 1.125*np.array([1 + u, 1, u])
+            for ix in ([0, 1, 2], [2, 0, 1], [0, 1, 2, 2]):
+                fit = igras(a.sum(1), a.sum(0), a, history=[a],
+                            sub=L[ix], b_sub=b[ix], se_sub=0)
+                self.assertAlmostEqual(fit.x[0, 0], 1.125)
+                self.assertAlmostEqual(fit.x[2, 2]/u, 1.125)
 
     def test_rules_of_the_manual(self):
         # Rules that no saved call reaches.

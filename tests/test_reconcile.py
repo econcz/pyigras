@@ -24,10 +24,11 @@ FLAGS = {"gls": {"reports": "gls"}, "bounded": {"reports": "bounded"},
 
 def _step4(y, cov, phi, L, b, s, lo=-np.inf, hi=np.inf, reports="gls"):
     """Step 4 alone, for the errors phi*w of the update."""
-    om, one = phi*abs(y), np.ones(y.size)
+    w, one = abs(y), np.ones(y.size)
+    om, miss = phi*w, 1e-15*_Sums(5, 4).of(w)
     return _subtotals(y, cov.totals.line + cov.update(om).line,
-                      cov.errors(om), L, b, s, lo*one, hi*one, reports,
-                      1e-12*one, 1e-6*one)
+                      cov.errors(om, miss), L, b, s, lo*one, hi*one, reports,
+                      1e-12*one, 1e-6*one, abs(b) + L @ w)
 
 
 def _read(name):
@@ -273,6 +274,8 @@ class Reconcile(unittest.TestCase):
                 ("se_sub must not be negative", {"se_sub": -1}),
                 ("one row per subtotal", {"sub": a["sub"][:, 1:]}),
                 ("level must be a number between 0 and 1", {"level": 95}),
+                ("level must be a number between 0 and 1",
+                 {"level": (.9, .95)}),
                 (r"history\[0\] must be a complete", {"history": [first[1:]]}),
                 ("TMPinvi is not used here", {"alpha": 1}),
                 ("a_col must hold 5 finite numbers", {"a_col": None}),
@@ -289,6 +292,10 @@ class Reconcile(unittest.TestCase):
             with self.subTest(message=message):
                 with self.assertRaisesRegex(IGRASInputError, message):
                     igras(**{**a, **new})
+        # Also in a call of version 1.0
+        with self.assertRaisesRegex(
+                IGRASInputError, "level must be a number between 0 and 1"):
+            igras([1, 1], [1, 1], np.ones((2, 2)), impute=False, level=1.5)
 
     def test_older_totals_of_a_complete_table(self):
         a = self.saved["noisy_totals"][0]

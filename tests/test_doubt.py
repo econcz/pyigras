@@ -1,7 +1,7 @@
 """Version 2.1: doubt, reports="bounded", the message about subtotals that do
 not fit, and intervals of the cells cut at the known sign.
 
-``cases3.csv`` is shared by all ports: inputs and results of 71 calls made
+``cases3.csv`` is shared by all ports: inputs and results of 108 calls made
 with the R package, one value per line (k: earlier table, i: row,
 j: column).
 """
@@ -37,6 +37,11 @@ def _doubtful(f):
     return _named(f, "doubtful subtotals")
 
 
+def _approximate(f):
+    return any("too many subtotals depend on each other" in note
+               for note in f.reconcile.notes)
+
+
 def _hand(value, se=4, **options):
     """A 4 x 4 table of 100, one earlier table, and the sum of a block of 2 x 2
     cells reported once or several times with the standard error se.
@@ -50,6 +55,21 @@ def _hand(value, se=4, **options):
                  b_sub=value, se_sub=se, **options)
 
 
+def _two(b, u=1, se=4, k=(0, 1)):
+    """Two sums of four cells whose errors do not depend on each other. u: unit
+    of all figures, k: the subtotals that are used.
+    """
+    A, k = np.full((4, 4), 100.), list(k)
+    old = A.copy()
+    old[:2, :2] = [[108, 92], [92, 108]]
+    sub = np.zeros((2, 16))
+    sub[0, [0, 1, 4, 5]] = sub[1, [1, 2, 5, 6]] = 1
+    return igras(np.full(4, 400.*u), np.full(4, 400.*u), A*u, history=[old*u],
+                 sub=sub[k], b_sub=(np.array([b, 403.])*u)[k],
+                 se_sub=(np.array([se, 4.])*u)[k],
+                 doubt=True).reconcile.subtotals
+
+
 class Doubt(unittest.TestCase):
     saved = test_reconcile._read("cases3.csv")
     near = test_reconcile.Reconcile.near
@@ -59,7 +79,7 @@ class Doubt(unittest.TestCase):
             np.testing.assert_array_equal(getattr(f, name), getattr(g, name))
 
     def test_saved_cases_of_version_2_1(self):
-        self.assertEqual(len(self.saved), 71)
+        self.assertEqual(len(self.saved), 108)
         for case, (args, out) in self.saved.items():
             with self.subTest(case=case):
                 f = igras(**args)
@@ -68,6 +88,8 @@ class Doubt(unittest.TestCase):
                 self.assertEqual(_far(f), out.pop("note_far").ravel().tolist())
                 self.assertEqual(_doubtful(f),
                                  out.pop("note_doubtful").ravel().tolist())
+                self.assertEqual(_approximate(f),
+                                 out.pop("note_approximate").item() == 1)
                 for name, v in out.items():
                     part, _, field = name.partition("_")
                     self.near(getattr(f, name)
@@ -85,29 +107,39 @@ class Doubt(unittest.TestCase):
 
         def by_hand(value, se, share):
             n, d = value.size, value - 400
-            jump = 99*(g + 1/np.mean(1/se**2))
+            # Variances of the errors of wrong figures: usually a difference
+            # of ten standard errors, beyond that the whole distance
+            h = 1/np.mean(1/se**2)
+            far = np.maximum(0, d**2 - 100*(g + se**2))
+            wrong, jump = 99*(g + h) + far, 99*(g + h) + far.max()
+            # Prior odds. Reports that are more than ten times less precise
+            # than the table say little about it.
+            odds = np.repeat([p/(1 - p) for p in share], (n, 1))
+            odds[n] *= min(1, 10*np.sqrt(g/h))**4
             # Table and report of the same sum are never both wrong.
             flags = np.array([f for f in product((0, 1), repeat=n + 1)
                               if not (f[n] and any(f[:n]))])
             log_w, mean, var = np.zeros((3, len(flags)))
             for i, f in enumerate(flags):
-                v, more = se**2 + jump*f[:n], jump*f[n]
+                v, more = se**2 + wrong*f[:n], jump*f[n]
                 S = g + more + np.diag(v)
                 K = (g + more)*np.linalg.inv(S).sum(0)
-                p = np.repeat(share, (n, 1))
-                log_w[i] = (np.log(np.where(f == 1, p, 1 - p)).sum()
+                log_w[i] = (np.log(odds[f == 1]).sum()
                             - (np.linalg.slogdet(S)[1]
                                + d @ np.linalg.solve(S, d))/2)
                 mean[i] = K @ d
                 var[i] = (1 - K.sum())**2*(wide + more) + K**2 @ v
             w = np.exp(log_w - log_w.max())
             w /= w.sum()
-            return w @ flags, w @ mean, w @ (var + mean**2) - (w @ mean)**2
+            return (w @ flags, 400 + w @ mean,
+                    w @ (var + mean**2) - (w @ mean)**2)
 
         for value in (410, 420, 430, 440, 460, 500, (430, 430), (440, 440),
-                      (440, 400), (440, 360), (420, 430, 460)):
+                      (440, 400), (440, 360), (420, 430, 460), 1e4,
+                      (4e5, 403), (403, 4e4, 398), (700, 1000)):
             value = np.atleast_1d(value)
-            for se in (4, 1, (2, 5, 9)[:value.size]):
+            for se in (4, 1, (2, 5, 9)[:value.size], 150, 1e3,
+                       (1e5, 4, 2)[:value.size], (100, 1, 1)[:value.size]):
                 se = np.broadcast_to(se, value.shape)
                 old = _hand(value, se).reconcile.subtotals
                 for share in ((.02, .02), (.2, .2), (.05, .3)):
@@ -117,8 +149,11 @@ class Doubt(unittest.TestCase):
                     # The table is that of the choice, only the errors change.
                     np.testing.assert_array_equal(f["estimate"],
                                                   old["estimate"], text)
+                    # Every cell keeps 1/10,000 of its size, so the sum is at
+                    # most 800 - 4*0.01.
+                    mean = min(mean, 799.96)
                     self.near(f["se"], np.sqrt(
-                        var + (400 + mean - old["estimate"])**2), name=text)
+                        var + (mean - old["estimate"])**2), name=text)
                     self.near(f["p_report"], p[:-1], name=text)
                     self.near(f["p_table"], np.full(value.size, p[-1]),
                               name=text)
@@ -189,6 +224,133 @@ class Doubt(unittest.TestCase):
                 f = igras(**args).reconcile
                 self.assertIn("nothing was changed", " ".join(f.notes))
                 self.assertEqual(f.doubt, (.05, 0))
+
+    def test_a_wrong_unit_does_not_make_other_figures_doubtful(self):
+        for method in ("huber", "gls", "bounded"):
+            right = _hand(403, reports=method, doubt=True).reconcile.subtotals
+            for u in (10, 100, 1e3, 1e6, 1e12):
+                with self.subTest(reports=method, u=u):
+                    q = _hand((400*u, 403), reports=method,
+                              doubt=True).reconcile.subtotals
+                    self.assertGreater(q["p_report"][0], .97)
+                    self.assertLess(q["p_report"][1], .005)
+                    self.assertLess(q["p_table"][0], .005)
+                    if method == "huber":
+                        self.assertLess(q["se"][0], 1.6*right["se"][0])
+        # Alone it can be the report or the table, and the error has its size.
+        for value in (1e4, 1e8, 1e18, 1e92):
+            q = _hand(value, doubt=True).reconcile.subtotals
+            for name in ("p_report", "p_table"):
+                self.near(q[name], [.5], 1e-3, f"{value} {name}")
+            self.near(q["se"]/value, [.5], .05, f"{value} se")
+        A, b = np.full((3, 3), 100.), np.full(3, 300.)
+        old = A.copy()
+        old[:2, :2] = [[108, 92], [92, 108]]
+
+        def two(value, se, **options):
+            return igras(b, b, A, history=[old], sub=np.eye(9)[[0, 4]],
+                         b_sub=value, se_sub=se, **options)
+
+        # So far away that no digit of the other figures is left
+        with self.assertRaisesRegex(
+                IGRASInputError, "^subtotal 1 is too far from the table to be "
+                                 "used: check its value and its unit$"):
+            two((1e16, 104), (1, 0), reports="gls")
+        with self.assertRaisesRegex(
+                IGRASInputError, "^doubt: subtotal 1 is too far from the "
+                                 "table, check its value and its unit$"):
+            two((1e140, 104), (2, 0), doubt=True)
+        self.near(two((1e140, 104), (2, 0)).x[1, 1], 104)
+
+    def test_a_wrong_figure_of_any_size_does_not_reach_the_others(self):
+        alone = {k: v[0] for k, v in _two(0, k=(1,)).items()}
+        # If the table is wrong in the first sum, its cells move to their
+        # limits. The second sum is 400 there, and 401.5 with its own report.
+        right = np.array([401.5, np.hypot(alone["se"], 1.5),
+                          alone["p_report"], alone["p_table"]])
+        for u, p in product((1, 1e-6), (4, 6, 9, *range(12, 25), 40, 60)):
+            with self.subTest(u=u, p=p):
+                s = {k: v[1] for k, v in _two(10.**p, u).items()}
+                self.near(np.array([s["estimate"]/u, s["se"]/u,
+                                    s["p_report"], s["p_table"]])/right,
+                          np.ones(4), 1e-6)
+        # A report of a sum that an exact subtotal determines
+        A = np.array([[10., 41, 17], [23, 12, 31], [37, 29, 13]])
+        old = A*[[1.1, .95, 1], [.9, 1.05, .9], [1, 1.1, 1.05]]
+        one = [1, 1, 0, 1, 1, 0, 0, 0, 0]
+        sub = np.array([one, one, [0, 1, 1, 0, 1, 1, 0, 0, 0]])
+
+        def known(b, k=(0, 1, 2)):
+            k = list(k)
+            s = igras(A.sum(1), A.sum(0), old, history=[old], sub=sub[k],
+                      b_sub=np.array([86., b, 104])[k],
+                      se_sub=np.array([0., 2, 3])[k],
+                      doubt=True).reconcile.subtotals
+            return np.array([s[n][-1] for n in ("se", "p_report", "p_table")])
+
+        right = known(0, (0, 2))
+        for p in (4, 6, 9, *range(12, 21), 40, 60):
+            with self.subTest(known=p):
+                self.near(known(10.**p)/right, np.ones(3), 1e-6)
+        # Where the numbers would leave the range of the computer, the call
+        # stops.
+        for text, b, se in (
+                ("subtotal 1 is too far from the table", 1e115, 4),
+                ("the standard error of subtotal 1 is too large for the "
+                 "table", 440, 1e115)):
+            with self.subTest(text=text), self.assertRaisesRegex(
+                    IGRASInputError,
+                    f"^doubt: {text}, check its value and its unit$"):
+                _two(b, 1e-20, se)
+
+    def test_the_unit_of_the_figures_does_not_matter(self):
+        right = _two(440)
+        for u in (1e-90, 1e-80, 1e77, 1e90):
+            s = _two(440, u)
+            for name in ("estimate", "se", "p_report", "p_table"):
+                with self.subTest(u=u, name=name):
+                    self.near(s[name]/(u if name in ("estimate", "se") else 1),
+                              right[name])
+
+    def test_exact_subtotals_of_very_different_size_are_all_met(self):
+        # The first one is the sum of two others, and the last two are the
+        # same.
+        small, change = 1e-13, np.array([[1.05, .95], [.95, 1.05]])
+        x = np.zeros((4, 4))
+        x[:2, :2], x[2:, 2:] = 100, small
+        old = x.copy()
+        old[:2, :2] *= change
+        old[2:, 2:] *= change
+        sub = np.zeros((4, 16))
+        sub[0, [0, 10]] = sub[1, 0] = sub[2:, 10] = 1
+        y = igras(x.sum(1), x.sum(0), x, history=[old], sub=sub, se_sub=0,
+                  b_sub=[103 + 1.02*small, 103, 1.02*small, 1.02*small]).x
+        self.near(y[:2, :2], [[103, 97], [97, 103]], name="large cells")
+        self.near(y[2:, 2:]/small, [[1.02, .98], [.98, 1.02]],
+                  name="small cells")
+
+    def test_an_exact_subtotal_has_no_standard_error(self):
+        # Far away from the table only rounding would be left of it.
+        A, b = np.full((3, 3), 100.), np.full(3, 300.)
+        turn = 12*np.array([[0, -1, 1], [0, 1, -1], [0, -1, 1]])
+        sub = np.zeros((2, 9))
+        sub[0, :3] = sub[1, 7] = 1
+        for p in (0, 6, 14, 20):
+            with self.subTest(p=p):
+                s = igras(b, b, A, se_row=20, se_col=20,
+                          history=[A + turn, A - turn]*2, sub=sub,
+                          b_sub=(300*10.**p, 100), se_sub=(10, 0),
+                          doubt=True).reconcile.subtotals
+                self.assertEqual(s["se"][1], 0)
+                self.near(s["estimate"][1], 100)
+
+    def test_a_report_that_says_little_changes_little(self):
+        alone = _hand(410, 1e7).reconcile.subtotals["se"]
+        for se, value in product((1e3, 1e5, 1e9), (300, 410, 1000)):
+            with self.subTest(value=value, se=se):
+                q = _hand(value, se, doubt=True).reconcile.subtotals
+                self.assertLess(q["p_table"][0], 1e-6)
+                self.near(q["se"], alone, 1e-3)
 
     def test_bounded_weights_solve_their_problem(self):
         # The force of a subtotal is at most min(1.345, 1.96 s sqrt(h))/s,

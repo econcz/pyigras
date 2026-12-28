@@ -15,7 +15,8 @@ from warnings import catch_warnings, simplefilter
 import numpy as np
 
 from .balance import IGRASInputError, _limits, _real_array, _targets, gras
-from .doubt import _average, _first, _logistic, _logit, _model
+from .doubt import (_average, _first, _logistic, _logit, _model, _rough,
+                    _trim)
 
 
 @dataclass(frozen=True)
@@ -647,6 +648,11 @@ def _covariance(w, total, B):
         return ((M @ G)*M).sum(1)
 
     P, wide, gain = _pinv(B.gram(w), 1e-10), w[:, None], total["gain"]
+    # The inverse is block diagonal. Rounding between two independent parts
+    # can otherwise move the smaller one by more than its own size.
+    N = _parts((w > 0).reshape(B.nr, -1))
+    if N.shape[1] > 1:
+        P[N @ N.T == 0] = 0
     J, rest = P @ gain, total["rest"]
     grow = _trim(rest @ total["grow"], abs(rest) @ abs(total["grow"]))
     of = (gain*total["S"]) @ gain.T + grow @ grow.T
@@ -669,7 +675,7 @@ def _covariance(w, total, B):
             line=_clean(square(rest, G), square(abs(rest), G)), times=times,
             size=lambda f: f(om))
 
-    def errors(om):
+    def errors(om, miss):
         """The same errors as sums of independent ones of variance 1.
 
         They are u of the update and t of the totals. into(x): the sums x of
@@ -677,12 +683,15 @@ def _covariance(w, total, B):
         the tree; of(a): what these sums have of (u, t); size: size of the
         errors that an entry of a brings; free: cells that can move, not those
         that exact totals determine; out(e): change of the cells by e = (u, t).
+        noise(a, size): rounding of the values of these sums, whose terms have
+        this size. What the table misses of its totals (miss) belongs to it,
+        because sums that the totals tie together differ by that much without
+        reason.
         """
         cells, root = w.size, np.sqrt(om)[:, None]
         H = np.hstack((gain*np.sqrt(total["S"]), grow))
         # The totals of a part depend on each other: its least precise line
         # follows from the others, so that small errors stay apart.
-        N = _parts((w > 0).reshape(B.nr, -1))
         line = (H**2).sum(1) + square(rest, B.gram(om))
         last = np.where(N != 0, line[:, None], -1).argmax(0)
         side = N[last, np.arange(last.size)][:, None]
@@ -702,6 +711,9 @@ def _covariance(w, total, B):
             m = a[cells:] + m - N @ (side*m[last])
             return np.vstack((root*(x + B.back(rest.T @ m)), H.T @ m))
 
+        def noise(a, size):
+            return 1e-13*size + abs(a[cells:]).T @ miss
+
         def out(e):
             z = root*e[:cells]
             sums = B.of(z)
@@ -718,8 +730,8 @@ def _covariance(w, total, B):
         one[alone, np.arange(alone.size)] = 1
         free[alone] = (of(into(one))**2).sum(0) > 0
         return SimpleNamespace(
-            number=cells + H.shape[1], into=into, of=of, out=out, free=free,
-            size=np.concatenate((root[:, 0], np.sqrt(line))))
+            number=cells + H.shape[1], into=into, of=of, noise=noise, out=out,
+            free=free, size=np.concatenate((root[:, 0], np.sqrt(line))))
 
     return SimpleNamespace(P=P, totals=totals, update=update, errors=errors)
 
@@ -804,11 +816,6 @@ def _tree(w, roots, B):
     return tree
 
 
-def _trim(x, size, tol=1e-10):
-    """x without the entries that are only rounding noise of their terms."""
-    return np.where(abs(x) > tol*size, x, 0)
-
-
 def _settle(a, s, errors):
     """Independent combinations Y of the conditions a (one column (x, m) each).
 
@@ -852,17 +859,37 @@ def _settle(a, s, errors):
         # Exact conditions that depend on each other: contradictions are only
         # rounding and are averaged.
         d = np.sqrt((of(whole)**2).sum(0))[:, None]
-        O = np.linalg.qr(A[n:]*d)[0]
+        D = A[n:].copy()
+        # The projection removes every multiple of a column of D. Take out
+        # large multiples first, so that a small exact sum keeps its digits.
+        for j in range(D.shape[1]):
+            i = (abs(D[:, j])*d[:, 0]).argmax()
+            v = D[:, j:j+1]/D[i, j]
+            Z = Y - v*Y[i]
+            take = (abs(Z)*d).max(0) < .5*(abs(Y)*d).max(0)
+            Y[:, take] = Z[:, take]
+            D[:, j+1:] -= v*D[i, j+1:]
+        # As for Q above, start at the last column and orthogonalize twice.
+        O = np.zeros((k, 0))
+        for j in reversed(range(D.shape[1])):
+            q = D[:, j]*d[:, 0]
+            for _ in range(2):
+                q = q - O @ (O.T @ q)
+            O = np.column_stack((O, q/np.sqrt((q**2).sum())))
         Y = Y - O @ (O.T @ (Y*d))/d
     return SimpleNamespace(of=of, size=size, S=S, row=row, Q=Q, Y=Y)
 
 
-def _pulled(W, a):
+def _pulled(W, a, force=None):
     """Forces of 1 that pull at the sums a of cells.
 
     e: change of the errors, share: what the conditions lose of their own
     forces. First what the conditions leave of the sums (a), then the
-    conditions give way by their own errors.
+    conditions give way by their own errors. With force, the sums are added up
+    in between, the largest force first: forces that hold each other must
+    leave nothing, because the forces of precise subtotals are so large that
+    their rounding alone would move the table. each: share of every single
+    force.
     """
     A = np.vstack((a, np.zeros((len(W.Y), a.shape[1]))))
     R, f = W.S[W.row], A[W.row]
@@ -872,10 +899,33 @@ def _pulled(W, a):
                         abs(f[j+1:]) + np.outer(abs(R[j+1:, j]), abs(f[j])))
     A = _trim(A - W.S @ f, abs(A) + abs(W.S) @ abs(f))
     A[W.row] = 0
-    E = W.of(A)
-    g, loss = W.Q.T @ E, A[len(a):]
-    share = _trim(W.Y @ g - loss, abs(W.Y) @ abs(g) + abs(loss), 1e-12)
-    return SimpleNamespace(a=A, e=E - W.Q @ g, share=share)
+
+    def given(A):
+        E = W.of(A)
+        g, loss = W.Q.T @ E, A[len(a):]
+        share = _trim(W.Y @ g - loss, abs(W.Y) @ abs(g) + abs(loss), 1e-12)
+        return SimpleNamespace(a=A, e=E - W.Q @ g, share=share)
+
+    if force is None:
+        return given(A)
+    total = np.zeros((len(A), 1))
+    for j in np.argsort(-abs(force), kind="stable"):
+        v = A[:, [j]]*force[j]
+        total = _trim(total + v, abs(total) + abs(v), 1e-12)
+    return SimpleNamespace(e=given(total).e, each=given(A).share*force)
+
+
+def _total(v):
+    """Sums of the rows of v, the largest numbers first.
+
+    Numbers that cancel leave nothing, so that the small ones after them
+    count.
+    """
+    total = np.zeros(len(v))
+    order = np.argsort(-abs(v), axis=1, kind="stable")
+    for x in np.take_along_axis(v, order, 1).T:
+        total = _trim(total + x, abs(total) + abs(x), 1e-12)
+    return total
 
 
 def _add(W, r):
@@ -893,39 +943,53 @@ def _add(W, r):
         Y=more(W.Y, -r.share/unit, 1/unit))
 
 
-def _subtotals(y, lines, errors, L, b, s, lo, hi, reports, tol, slack):
+def _subtotals(y, lines, errors, L, b, s, lo, hi, reports, tol, slack, size):
     """Move the balanced table y to the subtotals b and into its limits.
 
     L: cells of the subtotals, s: their standard errors, lines: variances of
     the totals, errors: errors of the table as independent ones. A limit that
     is missed by at most tol counts as met; a cell that exact information
-    determines may miss it by slack. Returns the table, the gain of the
-    subtotals, their variances, the number of rounds, what exact information
-    determines, and the number of the subtotal that fits least (0 if the table
-    and the subtotals agree within their errors).
+    determines may miss it by slack. size: size of the values in the gaps of
+    the subtotals. A gap that is only their rounding is none, however precise
+    the subtotals are. Returns the table, the gain of the subtotals, their
+    variances, the number of rounds, what exact information determines, and the
+    number of the subtotal that fits least (0 if the table and the subtotals
+    agree within their errors).
     """
     none = "no table meets the exact totals, exact subtotals and bounds"
-    k, A = b.size, errors.into(L.T)
+    w, k, A = abs(y), b.size, errors.into(L.T)
     # Subtotals and cells without errors are determined by exact information:
     # they cannot move the table and cannot move.
-    use = (errors.of(A)**2).sum(0) > 0
-    gap, size = b - L @ y, np.maximum(abs(b), L @ abs(y))
+    g = (errors.of(A)**2).sum(0)
+    use, gap, noise = g > 0, b - L @ y, errors.noise(A, size)
+    with np.errstate(over="ignore", invalid="ignore"):
+        absurd = (s > 0) & use & (abs(gap)*g/(g + s**2) > 1e6*w.max())
+
+    def fail(text, far):
+        # Such a near subtotal leaves no digits for all the others.
+        p = np.flatnonzero(absurd & (far == 0))
+        if p.size:
+            text = (f"subtotal {p[0] + 1} is too far from the table to be "
+                    "used: check its value and its unit")
+        raise IGRASInputError(text)
 
     def change(e):
         return errors.out(e[:errors.number])*errors.free[:, None]
 
     def missed(x):
-        return np.flatnonzero((s == 0) & (abs(b - L @ x) > 1e-6*size))
+        return np.flatnonzero((s == 0) & (
+            abs(b - L @ x) > 1e-6*np.maximum(abs(b), L @ w)))
 
-    def solution(v, far):
+    def solution(v, far, W=None):
         # Table for subtotals with the standard errors v. Those that are far
         # pull it up (far 1) or down (-1) with the constant force limit/s
         # instead. The limits follow by the dual active-set method of Goldfarb
         # and Idnani (1983): the cell that misses its limit most is pulled
         # there; a cell at a limit that loses its force on the way is let go.
+        # W: _settle() of the near subtotals, if it is known already.
         near = np.flatnonzero(use & (far == 0))
         pulls = np.flatnonzero(use & (far != 0))
-        f, n = (far[pulls]*limit[pulls]/s[pulls])[:, None], near.size
+        f, n = far[pulls]*limit[pulls]/s[pulls], near.size
         held, side, nu = [], np.zeros(0), np.zeros(0)
         held_a = A[:, :0]
 
@@ -935,121 +999,173 @@ def _subtotals(y, lines, errors, L, b, s, lo, hi, reports, tol, slack):
         def ends():
             return np.where(side > 0, lo[held], hi[held])
 
-        def state():
-            # Table and forces from all conditions
-            W = settled()
-            h = W.Y.T @ np.append(gap[near], ends() - y[held])[:, None]
-            e, force = W.Q @ h, W.Y @ h
+        def state(W):
+            # Table and forces from all conditions; parts: forces that hold
+            # the gaps, and what every far one adds to them
+            end = ends()
+            rough = np.append(noise[near],
+                              errors.noise(held_a, abs(end) + w[held]))
+            h = _trim(W.Y.T @ np.append(gap[near], end - y[held]),
+                      abs(W.Y).T @ rough, 1)[:, None]
+            e, parts = W.Q @ h, W.Y @ h
             if pulls.size:
-                r = _pulled(W, A[:, pulls])
-                e, force = e + r.e @ f, force - r.share @ f
-            return W, y + change(e)[:, 0], force[:, 0]
+                r = _pulled(W, A[:, pulls], f)
+                e, parts = e + r.e, np.hstack((parts, -r.each))
+            # The bounds loop checks for a trial outside the range of floats.
+            with np.errstate(over="ignore", invalid="ignore"):
+                trial = y + change(e)[:, 0]
+            return SimpleNamespace(W=W, x=trial, parts=parts,
+                                   force=_total(parts))
 
-        W, x, force = state()
-        first = W
+        def leave(j):
+            nonlocal side, nu, held_a
+            del held[j]
+            side, nu = np.delete(side, j), np.delete(nu, j)
+            held_a = np.delete(held_a, j, 1)
+
+        def again():
+            nonlocal z, W, x, nu, sure
+            while True:
+                z = state(settled())
+                nu = side*z.force[n:]
+                # A cell that is pulled away from its limit is let go.
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    off = -nu/(z.W.Y[n:]**2).sum(1) - small[held]
+                off = np.where(np.isnan(off), -np.inf, off)
+                if off.max(initial=-np.inf) <= 0:
+                    break
+                leave(int(off.argmax()))
+            W, x, nu, sure = z.W, z.x, np.maximum(nu, 0), True
+
+        first = z = state(settled() if W is None else W)
         # Whether exact information contradicts itself does not depend on the
         # pulls, which can move the table very far before they are settled.
         judge = not pulls.size
-        if judge and missed(x).size:
-            raise IGRASInputError(
-                f"exact subtotal {missed(x)[0] + 1} contradicts the totals or "
-                "the other exact subtotals")
+        if judge and missed(z.x).size:
+            fail(f"exact subtotal {missed(z.x)[0] + 1} contradicts the totals "
+                 "or the other exact subtotals", far)
+        W, x = z.W, z.x
         # On the way table, forces and W are changed step by step (sure
         # False). Nothing is concluded from them before they are calculated
         # anew.
         sure, small, steps = True, tol.copy(), 20*y.size + 100
         while True:
+            if not np.isfinite(x).all():
+                fail(none, far)
             over = np.maximum(lo - x, x - hi) - small
             over[held] = -np.inf
+            wide = abs(x).max() > 1e4*w.max()
             p = int(over.argmax())
-            stuck = False
-            if over[p] > 0:
-                steps -= 1
-                if not steps:
-                    raise IGRASInputError(none)
-                up, own = 1.0 if lo[p] > x[p] else -1.0, 0.0
-                cell = np.zeros((y.size, 1))
-                cell[p] = 1
-                cell = errors.into(cell)
-                while True:
-                    r = _pulled(W, cell)
-                    way = up*change(r.e)[:, 0]
-                    loss = up*side*r.share[n:, 0]
-                    full = (max(lo[p] - x[p], x[p] - hi[p])/(up*way[p])
-                            if up*way[p] > 0 else np.inf)
-                    back = np.full(loss.size, np.inf)
-                    back[loss > 0] = nu[loss > 0]/loss[loss > 0]
-                    step = min(full, back.min(initial=np.inf))
-                    stuck = step == np.inf
-                    if stuck:
-                        break
-                    if full < np.inf:
-                        x = x + step*way
-                    nu, own = nu - step*loss, own + step
-                    if step == full:
-                        break
-                    j = int(back.argmin())
-                    del held[j]
-                    side, nu = np.delete(side, j), np.delete(nu, j)
-                    held_a = np.delete(held_a, j, 1)
-                    W, sure = settled(), False
-                if not stuck:
-                    W, sure = _add(W, r), False
-                    held.append(p)
-                    side, nu = np.append(side, up), np.append(nu, own)
-                    held_a = np.hstack((held_a, cell))
+            if over[p] <= 0:
+                if sure:
+                    break
+                again()
+                continue
+            steps -= 1
+            if not steps:
+                fail(none, far)
+            up, own = 1.0 if lo[p] > x[p] else -1.0, 0.0
+            cell = np.zeros((y.size, 1))
+            cell[p] = 1
+            cell = errors.into(cell)
+            while True:
+                r = _pulled(W, cell)
+                way = up*change(r.e)[:, 0]
+                loss = up*side*r.share[n:, 0]
+                full = (max(lo[p] - x[p], x[p] - hi[p])/(up*way[p])
+                        if up*way[p] > 0 else np.inf)
+                back = np.full(loss.size, np.inf)
+                back[loss > 0] = nu[loss > 0]/loss[loss > 0]
+                step = min(full, back.min(initial=np.inf))
+                if step == np.inf:
+                    break
+                if full < np.inf:
+                    x = x + step*way
+                nu, own = nu - step*loss, own + step
+                if step == full:
+                    break
+                leave(int(back.argmin()))
+                W, sure = settled(), False
+            if step == np.inf:
+                if not sure:
+                    again()
                     continue
-            if not sure:
-                W, x, force = state()
-                nu, sure = np.maximum(side*force[n:], 0), True
-            elif stuck:
                 # Exact information determines this cell: it can only miss its
                 # limit by rounding.
                 if judge and over[p] > slack[p]:
-                    raise IGRASInputError(none)
+                    fail(none, far)
                 small[p] = np.inf
-            else:
-                break
+                continue
+            W, sure = _add(W, r), False
+            held.append(p)
+            side, nu = np.append(side, up), np.append(nu, own)
+            held_a = np.hstack((held_a, cell))
+            # Cells that come back from very far away have lost their digits.
+            if wide:
+                again()
         x = np.minimum(np.maximum(x, lo), hi)
         x[held] = ends()
         if judge and missed(x).size:
-            raise IGRASInputError(none)
+            fail(none, far)
         # A precise subtotal is missed by less than the rounding of its value.
         r = b - L @ x
-        r[near] = v[near]**2*force[:n]
-        return x, r, near, first, v**2
+        r[near] = v[near]**2*z.force[:n]
+        # What the near ones would miss if they pulled with the constant force:
+        # what is left of their force beside it decides, also if they hold a
+        # far one with the same large force.
+        free = abs(r)
+        if n and reports != "gls":
+            most = np.divide(limit, s, out=np.zeros(k), where=s > 0)[near]
+            rest = _total(np.column_stack(
+                (-most, np.sign(z.force[:n, None])*z.parts[:n])))
+            with np.errstate(divide="ignore", invalid="ignore"):
+                free[near] = (limit*s)[near] + rest/(z.W.Y[:n]**2).sum(1)
+        return SimpleNamespace(x=x, r=r, free=free, near=near, W=first.W,
+                               s1=v**2)
 
-    far, limit, rounds = np.zeros(k), np.full(k, 1.345), 1
-    x, r, near, W, s1 = solution(s, far)
     # Y Y' is the inverse of the covariance matrix of the gaps. Do the
     # subtotals fit the table? The squares of their m independent combinations
     # have the sum Q, with the mean m. fit: gap of a subtotal, given all
     # others, in standard errors.
-    own, part = np.sqrt((W.Y**2).sum(1)), W.Y.T @ gap[near]
+    near = np.flatnonzero(use)
+    W = _settle(A[:, near], s[near], errors)
+    own = np.sqrt((W.Y**2).sum(1))
+    part = _trim(W.Y.T @ gap[near], abs(W.Y).T @ noise[near], 1)
     alone = (s > 0) & ~use
-    fit = np.divide(gap, s, out=np.zeros(k), where=alone)
-    Q, m = (part**2).sum() + (fit**2).sum(), W.Y.shape[1] + alone.sum()
-    fit[near] = np.divide(W.Y @ part, own, out=np.zeros(near.size),
-                          where=own > 0)
-    worst = _first(abs(fit), 1e-9*abs(fit).max()) + 1 if Q > 3.84*m else 0
+    fit = np.divide(_trim(gap, noise, 1), s, out=np.zeros(k), where=alone)
+    m = W.Y.shape[1] + alone.sum()
+    with np.errstate(over="ignore"):
+        Q = (part**2).sum() + (fit**2).sum()
+    # Divide first: the product with a very precise Y could be too large.
+    fit[near] = (W.Y/np.maximum(own, 1e-300)[:, None]) @ part
+    worst = 0
+    if Q > 3.84*m:
+        largest = abs(fit).max()
+        worst = (_first(abs(fit), 1e-9*largest) if np.isfinite(largest)
+                 else int(abs(fit).argmax())) + 1
+    limit = np.full(k, 1.345)
     if reports == "bounded":
         # The pull of a subtotal is at most that of a gap of 1.96 standard
         # errors.
         limit[near] = np.minimum(1.345, 1.96*s[near]*own)
         limit[s == 0] = 1.345
+    # A subtotal that would move the table absurdly far starts as a far one.
+    far = np.zeros(k) if reports == "gls" else np.sign(gap)*absurd
+    z, rounds = solution(s, far, None if far.any() else W), 1
     if reports != "gls" and (s > 0).any():
         # A subtotal further than limit standard errors from the table is far.
         # The right ones are found by exchange: all wrong ones at once as long
         # as their number falls (with three more tries), otherwise only the
         # last one, which always ends. At the edge a subtotal counts as far
-        # first.
+        # first. A miss that is only rounding does not count.
         edge = limit*s
         enter = edge*(1 - 1e-9)
-        fewest, tries = np.inf, 0
+        fewest, tries, seen = np.inf, 0, set()
         while True:
+            r = z.r
             wrong = np.flatnonzero(np.where(
-                far == 0, (s > 0) & (abs(r) > enter),
-                far*r < edge*(1 - 1e-9)))
+                far == 0, (s > 0) & (z.free > np.maximum(enter, noise)),
+                far*r < np.maximum(edge, noise)*(1 - 1e-9)))
             if not wrong.size:
                 break
             if rounds == 1000:
@@ -1061,20 +1177,26 @@ def _subtotals(y, lines, errors, L, b, s, lo, hi, reports, tol, slack):
                 tries -= 1
             else:
                 wrong = wrong[-1:]
+                # A state can only come again if rounding decides at the edge:
+                # then the table is the same on both sides of it.
+                if tuple(far) in seen:
+                    edge[wrong] = 2*edge[wrong] + noise[wrong]
+                seen.add(tuple(far))
             back = wrong[far[wrong] != 0]
             far[wrong] = np.sign(r[wrong])
             far[back] = 0
-            enter[back] = edge[back]*(1 + 1e-9)
-            x, r, near, W, s1 = solution(s, far)
+            enter[back] = edge[back]*(1 + 1e-9) + noise[back]
+            z = solution(s, far)
             rounds += 1
         if far.any():
             # Their variances give the same table and the standard errors.
-            v = np.sqrt(np.maximum(s**2, s*abs(r)/limit))
-            x, r, near, W, s1 = solution(v, np.zeros(k))
+            z = solution(np.sqrt(np.maximum(
+                s**2, abs(far)*s*abs(r)/limit)), np.zeros(k))
     K = np.zeros((y.size, k))
-    if near.size:
-        K[:, near] = change(W.Q) @ W.Y.T
-    return x, K, s1, rounds, (~errors.free, lines == 0, ~use), worst
+    if z.near.size:
+        K[:, z.near] = change(z.W.Q) @ z.W.Y.T
+    exact = ~errors.free, lines == 0, ~use | (s == 0)
+    return z.x, K, z.s1, rounds, exact, worst
 
 
 def _cell_limits(y, lo, hi):
@@ -1124,56 +1246,104 @@ def _interval(x, se, level):
 
 # ---- Doubtful subtotals ---------------------------------------------------
 
-def _doubt(y, errors, L, b, s, share, sources, step4):
+def _doubt(y, errors, L, b, s, share, sources, size, within):
     """Which figure is wrong where a subtotal and the table disagree?
 
-    The subtotals b (standard errors s, cells L) and the balanced table y with
-    its errors (as independent ones). share: prior probabilities, sources:
-    result of _sources(), step4: step 4 for other subtotals. Returns the
-    probabilities that a report or the value of the table is wrong, the mean x
-    of all patterns (see doubt.py) within the limits of the cells, and what
-    _doubt_errors() needs.
+    The subtotals b (standard errors s, cells L, size of the values size) and
+    the balanced table y with its errors (as independent ones). share: prior
+    probabilities, sources: result of _sources(), within: moves a table into
+    the limits of the cells, given the standard errors of the subtotals.
+    Returns the probabilities that a report or the value of the table is
+    wrong, the mean x of all patterns (see doubt.py), and what _doubt_errors()
+    needs.
     """
-    k, A, b = b.size, errors.into(L.T), b.copy()
+    k, A, gap = b.size, errors.into(L.T), b - L @ y
     use = (errors.of(A)**2).sum(0) > 0
-    gap = b - L @ y
-
-    def change(e):
-        return errors.out(e[:errors.number])*errors.free[:, None]
-
+    p = np.flatnonzero((s > 0) & (abs(gap) > 1e100))
+    if p.size:
+        raise IGRASInputError(
+            f"doubt: subtotal {p[0] + 1} is too far from the table, check its "
+            "value and its unit")
+    noise = errors.noise(A, size)
     sure = np.flatnonzero(use & (s == 0))
     open_ = np.flatnonzero(use & (s > 0))
-    # What the exact subtotals leave: gaps d of the others, errors E and
-    # variances g of their sums
+
+    def change(W):
+        # Rounding of what cancels would be multiplied by the size of a wrong
+        # figure.
+        e = errors.out(W.Q[:errors.number])*errors.free[:, None]
+        return _trim(e @ W.Y.T, abs(e) @ abs(W.Y).T, 1e-12)
+
+    # What the exact subtotals leave of the others: errors E, variances g,
+    # gaps d
     W = _settle(A[:, sure], s[sure], errors)
     E = _pulled(W, A[:, open_]).e[:errors.number]
-    x = y + change(W.Q @ (W.Y.T @ gap[sure])[:, None])[:, 0]
-    d, g = (b - L @ x)[open_], (E**2).sum(0)
-    # Smaller standard errors of the reports would only cost digits.
+    g, pull = (E**2).sum(0), change(W)
+    d = (gap - L @ (pull @ gap[sure]))[open_]
+    # Beyond this the numbers would leave the range of the computer.
+    with np.errstate(over="ignore"):
+        p = np.flatnonzero(
+            (g > 0) & (np.maximum(abs(d), s[open_])**3 > 1e300*g))
+    if p.size:
+        p = p[0]
+        n = open_[p] + 1
+        raise IGRASInputError(
+            (f"doubt: subtotal {n} is too far from the table"
+             if abs(d[p]) >= s[open_[p]] else
+             f"doubt: the standard error of subtotal {n} is too large for "
+             "the table") + ", check its value and its unit")
+    # A report of a sum that exact information determines says nothing about
+    # the other sums: far away, only its rounding would reach them.
+    both = np.concatenate((sure, open_[g > 0]))
+    # Smaller standard errors of the reports would only cost digits: the logs
+    # of the weights grow with (d/f)^2, and what the other subtotals add to
+    # them has to stay visible.
     f = s.copy()
-    f[open_] = np.maximum(np.maximum(s[open_], 1e-4*np.sqrt(g)),
-                          1e-4*abs(d)*(g > 0))
-    both = np.concatenate((sure, open_))
-    W = _settle(A[:, both], f[both], errors)
-    Y = np.zeros((k, W.Y.shape[1]))
-    Y[both] = W.Y
-    h = Y.T @ gap
+    f[open_] = np.maximum(np.maximum(s[open_], 1e-6*np.sqrt(g)),
+                          1e-6*abs(d)*(g > 0))
+
+    def settled(f):
+        # Independent combinations of the gaps for the standard errors f
+        W = _settle(A[:, both], f[both], errors)
+        Y = np.zeros((k, W.Y.shape[1]))
+        Y[both] = W.Y
+        return SimpleNamespace(
+            Q=W.Q, Y=Y, h=_trim(Y.T @ gap, abs(Y).T @ noise, 1))
+
+    W = settled(f)
+    Y, K = W.Y, change(W)
     report, table, shift = np.zeros((3, k))
     # A sum that exact information determines: only its reports can be wrong.
     known = (s > 0) & ~use
     known[open_[g == 0]] = True
-    z = np.where(use[known], (Y @ h)[known]*s[known], gap[known]/s[known])
+    z = _trim(gap, noise, 1)
+    z[open_] = _trim(
+        d, (noise + abs(L) @ (abs(pull) @ noise[sure]))[open_], 1)
+    z = z[known]/s[known]
     if share[0] > 0:
-        report[known] = _logistic(_logit(share[0]) - np.log(10) + 0.495*z**2)
-    on, v, none = open_[g > 0], s.copy(), np.zeros((0, 0))
-    R, row, coef = np.zeros((0, k)), np.zeros(0, int), np.zeros(0)
-    q = SimpleNamespace(O=none, A=[none]*(len(sources) + 1))
+        with np.errstate(over="ignore"):
+            report[known] = _logistic(
+                _logit(share[0]) - np.log(10) + 0.495*z**2)
+    on, v = open_[g > 0], s.copy()
+    T, row, coef = np.zeros((0, k)), np.zeros(0, int), np.zeros(0)
+    q = SimpleNamespace(A=np.zeros((len(sources) + 1, 0, 0)), near=False)
     if on.size:
         E = E[:, g > 0]
-        D = _model(E.T @ E, f[on], Y[on], h, share)
-        R = (Y @ D.X).T
-        q = _average(D, [R @ p.G @ R.T for p in sources]
-                     + [(R*s**2) @ R.T + np.eye(len(R))])
+        G = _trim(E.T @ E, abs(E).T @ abs(E), 1e-12)
+        D = _model(G, f[on], Y[on], share, d[g > 0], s[on])
+        S = np.array([p.G for p in sources] + [np.diag(s**2)])
+        N = _trim(Y.T @ S @ Y, abs(Y).T @ abs(S) @ abs(Y), 1e-12)
+
+        def rough():
+            least = f.copy()
+            least[on] = np.maximum(f[on], 1e-2*np.sqrt(np.diag(G)))
+            W = settled(least)
+            return _rough(D, G, least[on], W.Y, on, W.h)
+
+        q = _average(D, W.h, N, rough, S)
+        T = q.T @ Y.T
+        if q.more is not None:
+            T = T + q.more
         if D.reports:
             report[on] = q.p[:on.size]
         if D.tables:
@@ -1182,14 +1352,10 @@ def _doubt(y, errors, L, b, s, share, sources, step4):
         np.add.at(shift, row, coef*q.a)
         v[on] = 1/np.sqrt((1 - report[on])/f[on]**2
                           + report[on]/(f[on]**2 + D.more**2))
-    # Reports and standard errors that lead to the mean of all patterns, if no
-    # cell misses its limit
-    e = h + Y.T @ shift
-    x = y + change((W.Q @ e)[:, None])[:, 0]
-    b[on] = (L @ x + v**2*(Y @ e))[on]
     return SimpleNamespace(
-        report=report, table=table, x=step4(b, v, "gls")[0],
-        K=change(W.Q) @ Y.T, R=R, row=row, coef=coef, O=q.O, A=q.A)
+        report=report, table=table, near=q.near,
+        x=within(y + K @ (gap + shift), v), K=K, T=T, row=row, coef=coef,
+        A=q.A)
 
 
 def _doubt_errors(parts, L, q, s, x, w, B, exact):
@@ -1203,16 +1369,15 @@ def _doubt_errors(parts, L, q, s, x, w, B, exact):
     out = []
     for name, f, none in zip(("cell", "line", "group"),
                              (lambda x: x, B.of, lambda x: L @ x), exact):
-        k = f(q.K)
+        k = _trim(f(q.K), f(abs(q.K)), 1e-12)
         t = k[:, q.row]*q.coef
-        u = t @ q.O
-        mean = k + u @ q.R
+        mean = k + t @ q.T
 
         def brought(N, A):
             # Variance that errors of the gaps with the covariance matrix N
             # bring
             N = k @ N
-            return ((N*k).sum(1) + 2*((N @ q.R.T)*u).sum(1)
+            return ((N*k).sum(1) + 2*((N @ q.T.T)*t).sum(1)
                     + ((t @ A)*t).sum(1))
 
         v = np.maximum(brought(np.diag(s**2), q.A[-1]), 0)
@@ -1220,7 +1385,8 @@ def _doubt_errors(parts, L, q, s, x, w, B, exact):
             v = v + _clean(getattr(p, name) + brought(p.G, A)
                            - 2*(mean*f(p.V)).sum(1), p.size(f))
         d = f(q.x - x)
-        v = v + np.where(abs(d) > 1e-12*f(w), d**2, 0)
+        least = 1e-12*f(w) + 1e-14*f(abs(q.x - x))
+        v = v + np.where(abs(d) > least, d**2, 0)
         out.append(np.sqrt(np.where(none, 0, v)))
     return out
 
@@ -1246,6 +1412,10 @@ def _denoised(x, prior):
 
 def _numbers(x, n, name):
     try:
+        a = np.asanyarray(x)
+        if a.dtype.kind == "b" or (a.dtype.kind == "O" and any(
+                isinstance(u, (bool, np.bool_)) for u in a.flat)):
+            raise ValueError
         v = _real_array(x)
     except (TypeError, ValueError, OverflowError):
         v = np.zeros(0)
@@ -1471,14 +1641,20 @@ def _newer(old, b, s, b_sub, s_sub, L, reports, conflict, level, doubt, update,
         # total.
         slack = np.where(s > 0, np.inf, 10*max(tol, 1e-10)*np.maximum(
             np.maximum(1, abs(target)), most))
-        errors, given = cov.errors(phi*w), b_sub - L @ offset
         own = cov.totals.line + cov.update(phi*w).line
+        # GRAS misses the totals by its tolerance, which is absolute for sums
+        # below 1: with cells far below 1 such a miss is no rounding.
+        whole = B.of(abs(offset) + w)
+        errors = cov.errors(phi*w, np.minimum(np.maximum(
+            abs(target - B.of(offset + y)), 1e-15*whole), 1e-6*whole))
+        given = b_sub - L @ offset
+        large = abs(given) + L @ (abs(offset) + w)
 
-        def step4(b, s, reports):
+        def step4(y, b, s, reports):
             return _subtotals(y, own, errors, L, b, s, lo, hi, reports, small,
-                              np.minimum(1e4*small, both(slack)))
+                              np.minimum(1e4*small, both(slack)), large)
 
-        x, K, s1, rounds, exact, worst = step4(given, s_sub, reports)
+        x, K, s1, rounds, exact, worst = step4(y, given, s_sub, reports)
         if judged and worst:
             doubts.append(
                 "subtotals and updated table disagree more than the standard "
@@ -1509,7 +1685,32 @@ def _newer(old, b, s, b_sub, s_sub, L, reports, conflict, level, doubt, update,
                                      one*learned["size"]*u + two*u**2, B))
         parts = _sources(parts, L)
     if max(doubt) > 0 and (s_sub > 0).any():
-        wrong = _doubt(y, errors, L, given, s_sub, doubt, parts, step4)
+        def into(x):
+            return np.minimum(np.maximum(x, lo), hi)
+
+        def moved(x, s):
+            if np.any(np.maximum(lo - x, x - hi) > small):
+                x = step4(x, L @ x, s, "gls")[0]
+            return into(x)
+
+        def within(x, s):
+            # A table that fits the subtotals: the cells beyond a limit are
+            # moved there, the others follow as in step 4. A table very far
+            # away leaves no digits for the totals. But if x moves away from y
+            # in one direction, its result moves along a straight line in the
+            # end, and two points of this line are enough.
+            if abs(x - y).max() <= 2e4*w.max():
+                return moved(x, s)
+            far = abs(x - y).max()/(1e4*w.max())
+            one, two = (moved(y + n*(x - y)/far, s) for n in (1, 2))
+            return into(one + (far - 1)*_trim(
+                two - one, 2e4*w + abs(x - y)/far + abs(one) + abs(two)))
+
+        wrong = _doubt(y, errors, L, given, s_sub, doubt, parts, large, within)
+        if wrong.near:
+            doubts.append("doubt: too many subtotals depend on each other to "
+                          "add up all patterns of wrong figures, the "
+                          "probabilities are approximate")
         far = np.flatnonzero(wrong.report + wrong.table > 0.5) + 1
         if far.size:
             doubts.append("doubtful subtotals (report or table wrong with a "
@@ -1570,9 +1771,6 @@ def _reconcile(b_row, b_col, ival, seed_fit, bounds_of, solver, hooked,
                se_col, b_sub, se_sub, sub, history, reports, conflict, level,
                doubt):
     _targets([0], [0], tol, it)
-    if (isinstance(level, bool) or not isinstance(level, Real)
-            or not 0 < level < 1):
-        raise IGRASInputError("level must be a number between 0 and 1")
     nr, nc = np.size(b_row), np.size(b_col)
     if not nr or not nc:
         raise IGRASInputError("b_row and b_col must not be empty")
@@ -1591,6 +1789,9 @@ def _reconcile(b_row, b_col, ival, seed_fit, bounds_of, solver, hooked,
             "subtotals need b_sub (values) and sub (cells)")
     k = 0 if b_sub is None else np.size(b_sub)
     b_sub = _numbers(b_sub, k, "b_sub") if k else np.zeros(0)
+    # Also their distances in standard errors have to be numbers.
+    if (abs(b_sub) > 1e200).any():
+        raise IGRASInputError("b_sub must be between -1e+200 and 1e+200")
     s_sub, L = _stated(se_sub, k, "se_sub"), _selection(sub, k, B.cells)
     old = _older(ival, a_row, a_col, history, b, seed_fit, bounds_of, solver,
                  hooked, impute, update, zero_diagonal, tol, it, B)
