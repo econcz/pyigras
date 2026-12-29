@@ -1302,7 +1302,7 @@ pyigras, version 2.3.0: Imputation-Initialized Generalized RAS [Python package].
 
 ## Acknowledgments
 
-The preparation of versions 1.0.0, 1.0.2, 2.0.0, 2.0.2 and 2.1.0 — code, tests and documentation — was assisted by Claude (Anthropic), an AI assistant.
+The preparation of versions 1.0.0, 1.0.2, 2.0.0, 2.0.2 and 2.1.0 — code, tests and documentation — was assisted by Claude (Anthropic), an AI assistant. ChatGPT (OpenAI) assisted with the code, tests and documentation of versions 2.2.0 and 2.3.0.
 
 ## Bibliography
 

@@ -140,6 +140,7 @@ identical masks, values and standard errors within a source count once.
 
 A noisy source is in its ordinary state with probability `1-p_bad`.
 Otherwise all its standard deviations are multiplied by `bad_scale`.
+The dynamic model allows any factor greater than or equal to 1.
 Within either state the errors have a joint normal distribution and
 correlation `rho` between distinct readings. Sources are conditionally
 independent. Default settings are `p_bad=.02`, `bad_scale=10` and `rho=0`.

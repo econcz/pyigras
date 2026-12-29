@@ -82,13 +82,13 @@ observations out of the prior and uses them once in the likelihood.
   SD for every free cell. Set equal lower and upper bounds to fix a cell.
 - `p_change` (default 0.02) is the probability of one structural change
   affecting the table. `shift` (default 0) adds to the center and `inflation`
-  (default 10) multiplies the SD in that regime. Either can be a scalar or
-  a matrix. Set zero shifts and unit multipliers outside the affected area.
+  (default 10) multiplies the SD in that regime. Each inflation factor
+  must be at least 1. Either argument can be a scalar or a matrix. Set zero shifts and unit multipliers outside the affected area.
   Each regime is conditioned separately on the exact restrictions and
   bounds; `p_change` describes the mixture *after* that conditioning.
-- For a large table, one can specify `directions = list(D1, D2, ...)`
-  in place of `sd`. Each matrix describes the change caused by one independent
-  standard normal shock. For example, `D1 <- (new - old)/5` changes the
+- In place of `sd`, specify one to four directions. For two matrices,
+  use `directions=[D1, D2]` with two NumPy arrays. Each matrix describes the change caused by one independent
+  standard normal shock. For example, `D1 = (new - old)/5` changes the
   diagonal by two and the off-diagonal by minus two per unit of shock,
   keeping all margins fixed. The prior can express only the movements
   spanned by the directions and the stated regime shift. A direction active
@@ -124,15 +124,16 @@ in Python, one-based elsewhere).
 Each source has one common error flag. Given the table and regime, flags of
 different sources are independent. If the flag is off, observations have
 normal errors with the stated SEs. If on, all SEs for that source are
-multiplied by `bad_scale` (default 10). Both distributions have zero mean:
+multiplied by `bad_scale` (default 10). This factor must exceed 1.
+Both distributions have zero mean:
 this models elevated dispersion, without estimating a directional bias.
 `p_bad` (default 0.02) and `p_bad_change` (default `p_bad`) are the prior
 flag probabilities conditional on the regime. These parameters and `rho`
 can be scalar or named by every source with noisy observations.
 
 Within one source, `rho` is the pairwise correlation of the errors. For a
-different structure, give `correlation = list(survey = R)` and leave `rho`
-zero for that source. `R` must be positive definite, with one row and column
+different structure, use `correlation={"survey": R}`
+and leave `rho` at zero for that source. `R` must be positive definite, with one row and column
 per distinct noisy observation in input order. Exact copies need one
 observation. Source identities and correlations are supplied by the user.
 One discrepancy alone cannot establish its cause.
@@ -211,7 +212,7 @@ balancing it to the new margins. Use `scalable` to choose how to calculate
 the posterior. The two options serve different purposes and can be combined.
 
 The two integers in `reduced` include the margin strips, as in TMPinvi.
-For example, `c(32,39)` allows up to 31 rows and 38 columns of cells per
+For example, `(32, 39)` allows up to 31 rows and 38 columns of cells per
 block. Both integers must be at least three. Short final blocks are valid.
 All cells of a row share one row equation, and likewise for columns.
 
@@ -272,7 +273,7 @@ jointly and the [posterior size limits](#size-limits) still apply.
 ### Size and accuracy of the prediction
 
 The largest shared prediction check used 256 × 257 cells, including
-21,931 missing observations. With `reduced = c(32,39)` there were nine
+21,931 missing observations. With `reduced = (32, 39)` there were nine
 row blocks and seven column blocks. The last blocks held eight rows and
 29 columns. Across all six programs, the largest absolute discrepancies
 from the known answers were below `1.92e-13` in the completed table and
