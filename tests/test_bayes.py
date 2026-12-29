@@ -2,7 +2,8 @@ import unittest
 
 import numpy as np
 
-from igras import igras_bayes, igras_reduced, scenario_prior, table_prior, source_prior
+from igras import (igras_bayes, igras_reduced, scenario_prior, table_prior,
+    source_prior)
 
 
 class BayesianTables(unittest.TestCase):
@@ -23,7 +24,9 @@ class BayesianTables(unittest.TestCase):
         f = igras_bayes(s, s, [[60, 40], [40, 60]], sub=np.eye(4)[[0, 3]],
                         b_sub=[72, 68], se_sub=2, source=["a", "a"],
                         prior=table_prior(sd=4, p_change=.1,
-                                          shift=[[10, -10], [-10, 10]], inflation=2),
-                        reliability=source_prior(p_bad=.05, p_bad_change=.15, rho=.6))
+                                          shift=[[10, -10], [-10, 10]],
+                                              inflation=2),
+                        reliability=source_prior(p_bad=.05, p_bad_change=.15,
+                            rho=.6))
         self.assertAlmostEqual(f.x[0, 0], 69.7036624145561)
         self.assertAlmostEqual(f.p_change, .877159200725057)

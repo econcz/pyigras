@@ -9,8 +9,9 @@ from .estimator import IGRASResult, igras
 from .reconcile import Reconciliation
 from .bayes import (igras_bayes, igras_reduced, table_prior, scenario_prior,
                     source_prior)
+from .dynamic import igras_dynamic
 
-__version__ = "2.2.0"
+__version__ = "2.3.0"
 __all__ = ["igras", "gras", "IGRASResult", "GRASResult", "Reconciliation",
            "IGRASInputError", "igras_bayes", "igras_reduced", "table_prior",
-           "scenario_prior", "source_prior"]
+           "scenario_prior", "source_prior", "igras_dynamic"]

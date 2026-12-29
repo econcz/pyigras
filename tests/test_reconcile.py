@@ -1,6 +1,6 @@
 """Version 2.0: older totals, uncertain totals, subtotals, standard errors.
 
-``cases.csv`` is shared by all ports: inputs and results of 28 calls made
+``reconciliation.csv`` contains the inputs and results of 28 calls made
 with the R package, one value per line (k: earlier table, i: row,
 j: column).
 """
@@ -67,7 +67,7 @@ def _read(name):
 
 
 class Reconcile(unittest.TestCase):
-    saved = _read("cases.csv")
+    saved = _read("reconciliation.csv")
 
     def near(self, a, b, tol=1e-9, name=""):
         a, b = np.ravel(np.asarray(a, float)), np.ravel(np.asarray(b, float))

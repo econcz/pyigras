@@ -383,6 +383,13 @@ def gras(seed, b_row, b_col, tolerance=1e-10, iterations=1000, *,
     totals of large cells are met only to the precision of the cells; and
     nearly decomposable tables can need many thousands of sweeps.
 
+    In the Monte Carlo study of 10,240 tables, iGRAS 1.0 (CLSP-PI + pure GRAS)
+    had a mean weighted absolute percentage error (WAPE) of 32.59% with small
+    reporting errors and 34.80% with large ones, when the stated standard
+    errors were correct. These figures include imputation. The study did not
+    test GRAS alone. See the comparison of iGRAS 1.0 to 2.3 in the main iGRAS
+    help.
+
     References
     ----------
     .. [1] Temurshoev, U., Miller, R. E., & Bouwmeester, M. C. (2013). A

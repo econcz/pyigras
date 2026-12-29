@@ -3,6 +3,16 @@
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
 
+## [2.3.0] – 2026-12-29
+
+`igras_dynamic` learns from earlier tables, pools changes across related cells and allows individual links to appear, disappear or change sign. It ranks proposed measurements by the expected reduction in WAPE per unit of cost. It requires complete past tables and exact current margins. The original `igras` interface and defaults are unchanged.
+
+The Monte Carlo comparison covers versions 1.0 through 2.3 on the original 10,240 draws. The calculations retain small prior weights, avoid cancellation in forecast variances and resolve ties on the set of feasible tables.
+
+The 233 shared certification calls are now in `reconciliation.csv`, `corrections.csv` and `doubt.csv`.
+
+OpenAI ChatGPT assisted with implementation, tests and documentation.
+
 ## [2.2.0] – 2026-12-29
 
 `igras_bayes` chooses a balanced table by minimizing posterior expected WAPE. It allows for structural change and correlated reporting errors. Use `scalable` for large posterior calculations. `igras_reduced` completes and balances a table in blocks without computing a posterior. The original `igras` interface and defaults are unchanged.

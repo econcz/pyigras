@@ -1,7 +1,7 @@
 """Version 2.1: doubt, reports="bounded", the message about subtotals that do
 not fit, and intervals of the cells cut at the known sign.
 
-``cases3.csv`` is shared by all ports: inputs and results of 108 calls made
+``doubt.csv`` contains the inputs and results of 108 calls made
 with the R package, one value per line (k: earlier table, i: row,
 j: column).
 """
@@ -71,7 +71,7 @@ def _two(b, u=1, se=4, k=(0, 1)):
 
 
 class Doubt(unittest.TestCase):
-    saved = test_reconcile._read("cases3.csv")
+    saved = test_reconcile._read("doubt.csv")
     near = test_reconcile.Reconcile.near
 
     def same(self, f, g):

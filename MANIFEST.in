@@ -1,1 +1,3 @@
-include tests/cases.csv tests/cases2.csv tests/cases3.csv
+include tests/reconciliation.csv
+include tests/corrections.csv
+include tests/doubt.csv

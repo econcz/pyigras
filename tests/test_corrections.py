@@ -1,6 +1,6 @@
-"""Corrections of version 2.0.2, and rules that ``cases.csv`` does not reach.
+"""Corrections of version 2.0.2, and additional checks.
 
-``cases2.csv`` is shared by all ports: inputs and results of 97 calls made
+``corrections.csv`` contains the inputs and results of 97 calls made
 with the R package, one value per line (k: earlier table, i: row,
 j: column).
 """
@@ -18,7 +18,7 @@ from igras import IGRASInputError, gras, igras
 
 def _read():
     lines = defaultdict(lambda: defaultdict(list))
-    with open(Path(__file__).with_name("cases2.csv"), newline="") as f:
+    with open(Path(__file__).with_name("corrections.csv"), newline="") as f:
         for d in csv.DictReader(f):
             lines[d["case"]][d["name"]].append(
                 (int(d["k"]), int(d["i"]) - 1, int(d["j"]) - 1,
@@ -239,7 +239,8 @@ class Corrections(unittest.TestCase):
                 igras([2e-106]*2, [2e-106]*2, tiny, history=[tiny],
                       sub=[[1, 0, 0, 0]], b_sub=1e200, se_sub=0)
         self.assertAlmostEqual(f.x[0, 0], 100)
-        self.assertIn("most of all for subtotal 1:", " ".join(f.reconcile.notes))
+        self.assertIn("most of all for subtotal 1:",
+                      " ".join(f.reconcile.notes))
 
     def test_exact_row_with_one_cell_at_its_bound(self):
         mask = np.array([1, 0, 1, 1, 0, 1, 0, 0, 0, 0])
