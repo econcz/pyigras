@@ -41,9 +41,11 @@ The files `tests/reconciliation.csv`, `tests/corrections.csv` and `tests/doubt.c
   [7. Diagnostics](#7-reading-the-diagnostics),
   [8. A Larger Table](#8-a-larger-table-occupational-mobility),
   [9. Uncertain Totals and a Subtotal](#9-uncertain-totals-that-disagree-and-one-subtotal)
-- [User Reference](#user-reference): [igras()](#igras), [gras()](#gras), [Returns](#returns)
+- [User Reference](#user-reference): [igras()](#igras), [gras()](#gras), [igras_dynamic(), igras_bayes() and igras_reduced()](#igras_dynamic-igras_bayes-and-igras_reduced), [Returns](#returns)
 - [Warnings and Troubleshooting](#warnings-and-troubleshooting)
 - [Limitations](#limitations)
+- [What's New in 2.3.0](#whats-new-in-230)
+- [What's New in 2.2.0](#whats-new-in-220)
 - [What's New in 2.1.0](#whats-new-in-210)
 - [What's New in 2.0.2](#whats-new-in-202)
 - [What's New in 2.0.0](#whats-new-in-200)
@@ -54,6 +56,12 @@ The files `tests/reconciliation.csv`, `tests/corrections.csv` and `tests/doubt.c
 
 ```bash
 python -m pip install pyigras==2.3.0
+```
+
+or, from the conda channel `ilyabolotov`,
+
+```bash
+conda install -c ilyabolotov -c conda-forge pyigras
 ```
 
 The package requires Python ≥ 3.11 (tested on Python 3.11, 3.12 and 3.13). The module is imported as `igras`.
@@ -353,6 +361,8 @@ The four steps leave some details open. All five packages follow the same rules:
 ### Monte Carlo Comparison
 
 #### Monte Carlo comparison of iGRAS 1.0 to 2.3
+
+Further comparisons are on the page [MONTECARLO.md](https://github.com/econcz/stata-igras/blob/v2.3.0/MONTECARLO.md) of the Stata package: published OECD use tables of Czechia and 46 other countries, and tables of 26 countries with negative cells.
 
 The comparison covers 10,240 simulated tables, with 11 sets of reports on each table. For draw *j* the seed in R was 62000000 + *j*. The results for 1.0 and 2.0 come from the original run. The later methods were run on the same inputs in R. The 2.1 and 2.2 rows use the corresponding calculations from those versions.
 
@@ -1090,6 +1100,17 @@ One `(low, high)` pair or one per cell; equal ends fix a cell, and the result mu
 `zero_diagonal` : *False* or *"exact"*, default = *False*<br>
 *"exact"* fixes the diagonal at zero (the diagonal bounds must admit zero).
 
+### igras_dynamic(), igras_bayes() and igras_reduced()
+
+`igras_dynamic(ival, b_row, b_col, *, history=None, tables=None, ...)`<br>
+Dynamic estimation from complete earlier tables (`history`) or candidate tables (`tables`) and exact current totals. Returns the estimate `x`, its expected WAPE, posterior summaries and, for the measurements proposed in `query`, their ranking by expected gain per unit of cost. See [DYNAMIC.md](DYNAMIC.md) and `help(igras.igras_dynamic)`.
+
+`igras_bayes(b_row, b_col, ival, *, prior=None, reliability=None, ...)`<br>
+Balanced table with the smallest posterior expected WAPE. `table_prior()` describes a normal prior for the cells, `scenario_prior()` a finite set of possible tables, and `source_prior()` the reliability of the sources. See [BAYES.md](BAYES.md) and `help(igras.igras_bayes)`.
+
+`igras_reduced(b_row, b_col, ival, reduced, *, a_row=None, a_col=None, zero_diagonal=False)`<br>
+Completion and balancing of a large table in blocks of the size `reduced`, without a posterior. See [Reduced models](BAYES.md#reduced-models) and `help(igras.igras_reduced)`.
+
 ### Returns
 
 *IGRASResult* (from `igras()`)
@@ -1217,6 +1238,14 @@ With the arguments of version 2.0:
 - **Length of the update.** The standard errors are meant for a new table that is about as far from the older one as the earlier tables are from each other. In a test with yearly tables the 95% intervals of the cells held in 91% of the cases for a new table three years away and in 86% for five years. Earlier tables as far apart as the new one did not help: the intervals held in 97 to 98% of the cases, but they were two to three times as wide, and the table did not become more exact.
 - **Signs and zeros** are those of the older table and do not change.
 - **Small units.** The tolerance of GRAS is relative to at least 1. Tables whose cells are far below 1 need larger units or a smaller `gras_tolerance`.
+
+## What's New in 2.3.0
+
+Version 2.3.0 adds `igras_dynamic()`. It learns from earlier tables, pools changes across related cells and allows individual links to appear, disappear or change sign. It ranks proposed measurements by the expected reduction in WAPE per unit of cost. It requires complete past tables and exact current margins ([DYNAMIC.md](DYNAMIC.md)). Existing calls to `igras` are unchanged.
+
+## What's New in 2.2.0
+
+Version 2.2.0 adds `igras_bayes()`, which chooses a balanced table by minimizing posterior expected WAPE and allows for structural change and correlated reporting errors, and `igras_reduced()`, which completes and balances a table in blocks without computing a posterior ([BAYES.md](BAYES.md)). Existing calls to `igras` are unchanged.
 
 ## What's New in 2.1.0
 
